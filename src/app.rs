@@ -1,0 +1,242 @@
+use anyhow::{Context, Result};
+use crossterm::cursor::{Hide, Show};
+use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyModifiers};
+use crossterm::execute;
+use crossterm::terminal::{
+    self, disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen,
+};
+use std::io::{stdout, Write};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use crate::capture::spawn_capture_thread;
+use crate::config::{Config, RenderMode};
+use crate::frame::{fit_to_terminal, flip_horizontal, resize_nearest, Frame};
+use crate::render::{render_ascii, render_blocks, render_braille};
+
+struct TerminalGuard;
+
+impl TerminalGuard {
+    fn enter() -> Result<Self> {
+        enable_raw_mode().context("failed to enable raw mode")?;
+        let mut out = stdout();
+        execute!(out, EnterAlternateScreen, Hide).context("failed to enter alternate screen")?;
+        Ok(Self)
+    }
+}
+
+impl Drop for TerminalGuard {
+    fn drop(&mut self) {
+        let _ = disable_raw_mode();
+        let mut out = stdout();
+        let _ = execute!(out, Show, LeaveAlternateScreen);
+        let _ = out.flush();
+    }
+}
+
+struct AppState {
+    mode: RenderMode,
+    color: bool,
+    mirror: bool,
+    fps: u8,
+    running: bool,
+}
+
+impl AppState {
+    fn from_config(cfg: &Config) -> Self {
+        Self {
+            mode: cfg.mode,
+            color: cfg.color,
+            mirror: cfg.mirror,
+            fps: cfg.fps.clamp(1, 60),
+            running: true,
+        }
+    }
+}
+
+pub fn run(cfg: Config) -> Result<()> {
+    let shared: Arc<Mutex<Option<Frame>>> = Arc::new(Mutex::new(None));
+    let err_slot: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+    let _capture = spawn_capture_thread(
+        cfg.device.clone(),
+        Arc::clone(&shared),
+        Arc::clone(&err_slot),
+    );
+
+    let _guard = TerminalGuard::enter()?;
+    let mut state = AppState::from_config(&cfg);
+    let mut out = stdout();
+    let mut last_draw = Instant::now() - Duration::from_secs(1);
+
+    while state.running {
+        if let Some(msg) = take_error(&err_slot) {
+            // show fatal capture error and exit cleanly (guard restores terminal)
+            return Err(anyhow::anyhow!(msg));
+        }
+
+        let frame_interval = Duration::from_millis((1000u64 / state.fps.max(1) as u64).max(1));
+        let timeout = frame_interval.saturating_sub(last_draw.elapsed());
+        if event::poll(timeout).context("event poll failed")? {
+            match event::read().context("event read failed")? {
+                Event::Key(key) => handle_key(key, &mut state),
+                Event::Resize(_, _) => {
+                    // next loop iteration will re-read terminal size
+                }
+                _ => {}
+            }
+        }
+
+        if last_draw.elapsed() >= frame_interval {
+            let frame = {
+                let slot = shared.lock().unwrap_or_else(|p| p.into_inner());
+                slot.clone()
+            };
+            let (cols, rows) = terminal::size().context("failed to read terminal size")?;
+            let mut buf: Vec<u8> = Vec::with_capacity((cols as usize) * (rows as usize) * 20);
+            // move cursor home
+            buf.extend_from_slice(b"\x1b[H");
+            if let Some(frame) = frame {
+                let rendered = render_frame(&frame, cols, rows, &state);
+                buf.extend_from_slice(rendered.as_bytes());
+                buf.extend_from_slice(b"\x1b[J");
+            } else {
+                let msg = format!(
+                    "acli-zerkalo: waiting for camera {} ... (q to quit)",
+                    cfg.device
+                );
+                buf.extend_from_slice(msg.as_bytes());
+                buf.extend_from_slice(b"\x1b[K\x1b[J");
+            }
+            out.write_all(&buf).context("failed to write frame")?;
+            out.flush().context("failed to flush frame")?;
+            last_draw = Instant::now();
+        }
+    }
+
+    Ok(())
+}
+
+fn take_error(err_slot: &Arc<Mutex<Option<String>>>) -> Option<String> {
+    let mut slot = err_slot.lock().unwrap_or_else(|p| p.into_inner());
+    slot.take()
+}
+
+fn handle_key(key: KeyEvent, state: &mut AppState) {
+    match key.code {
+        KeyCode::Char('q') | KeyCode::Esc => state.running = false,
+        KeyCode::Char('c') if key.modifiers == KeyModifiers::CONTROL => state.running = false,
+        KeyCode::Char('m') => state.mode = state.mode.next(),
+        KeyCode::Char('c') => state.color = !state.color,
+        KeyCode::Char('f') => state.mirror = !state.mirror,
+        KeyCode::Char('+') | KeyCode::Char('=') => {
+            state.fps = (state.fps.saturating_add(1)).min(60)
+        }
+        KeyCode::Char('-') => state.fps = (state.fps.saturating_sub(1)).max(1),
+        _ => {}
+    }
+}
+
+fn render_frame(frame: &Frame, cols: u16, rows: u16, state: &AppState) -> String {
+    let cols = cols.max(2) as u32;
+    let rows = rows.max(2) as u32;
+    // reserve one row for status line
+    let draw_rows = rows.saturating_sub(1).max(1);
+
+    let (grid_w, grid_h, pixel_w, pixel_h) = match state.mode {
+        RenderMode::Blocks => {
+            let (gw, gh) = fit_to_terminal(frame.width, frame.height, cols, draw_rows, 2.0);
+            (gw, gh, gw, gh * 2)
+        }
+        RenderMode::Ascii => {
+            let (gw, gh) = fit_to_terminal(frame.width, frame.height, cols, draw_rows, 2.0);
+            (gw, gh, gw, gh)
+        }
+        RenderMode::Braille => {
+            let (gw, gh) = fit_to_terminal(frame.width, frame.height, cols, draw_rows, 2.0);
+            (gw, gh, gw * 2, gh * 4)
+        }
+    };
+
+    let mut resized = resize_nearest(frame, pixel_w.max(1), pixel_h.max(1));
+    if state.mirror {
+        resized = flip_horizontal(&resized);
+    }
+
+    let mut out = match state.mode {
+        RenderMode::Blocks => render_blocks(&resized, state.color),
+        RenderMode::Ascii => render_ascii(&resized, state.color),
+        RenderMode::Braille => render_braille(&resized, state.color),
+    };
+
+    // status line (no leading \r\n: renderers already end with a newline/reset)
+    let status = format!(
+        "\x1b[0m\x1b[2m[{}] {}x{} color:{} mirror:{} fps:{}  (q quit, m mode, c color, f flip, +/- fps)\x1b[0m\x1b[K",
+        state.mode.as_str(),
+        grid_w,
+        grid_h,
+        if state.color { "on" } else { "off" },
+        if state.mirror { "on" } else { "off" },
+        state.fps,
+    );
+    out.push_str(&status);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cfg() -> Config {
+        Config::default()
+    }
+
+    #[test]
+    fn handle_key_toggles() {
+        let mut state = AppState::from_config(&cfg());
+        assert_eq!(state.mode, RenderMode::Blocks);
+        handle_key(
+            KeyEvent::new(KeyCode::Char('m'), KeyModifiers::NONE),
+            &mut state,
+        );
+        assert_eq!(state.mode, RenderMode::Ascii);
+        handle_key(
+            KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE),
+            &mut state,
+        );
+        assert!(!state.color);
+        handle_key(
+            KeyEvent::new(KeyCode::Char('f'), KeyModifiers::NONE),
+            &mut state,
+        );
+        assert!(!state.mirror);
+    }
+
+    #[test]
+    fn handle_key_quit_and_fps() {
+        let mut state = AppState::from_config(&cfg());
+        handle_key(
+            KeyEvent::new(KeyCode::Char('+'), KeyModifiers::NONE),
+            &mut state,
+        );
+        assert_eq!(state.fps, 31);
+        handle_key(
+            KeyEvent::new(KeyCode::Char('-'), KeyModifiers::NONE),
+            &mut state,
+        );
+        assert_eq!(state.fps, 30);
+        handle_key(
+            KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE),
+            &mut state,
+        );
+        assert!(!state.running);
+    }
+
+    #[test]
+    fn render_frame_returns_non_empty_status() {
+        let frame = Frame::new(4, 4, vec![128; 4 * 4 * 3]);
+        let state = AppState::from_config(&cfg());
+        let out = render_frame(&frame, 40, 20, &state);
+        assert!(out.contains("blocks"));
+        assert!(out.contains("quit"));
+    }
+}
