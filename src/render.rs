@@ -18,9 +18,9 @@ pub fn render_ascii(frame: &Frame, color: bool) -> String {
             }
         }
         if color {
-            out.push_str("\x1b[0m\n");
+            out.push_str("\x1b[0m\x1b[K\r\n");
         } else {
-            out.push('\n');
+            out.push_str("\x1b[K\r\n");
         }
     }
     if color {
@@ -65,9 +65,9 @@ pub fn render_blocks(frame: &Frame, color: bool) -> String {
             }
         }
         if color {
-            out.push_str("\x1b[0m\n");
+            out.push_str("\x1b[0m\x1b[K\r\n");
         } else {
-            out.push('\n');
+            out.push_str("\x1b[K\r\n");
         }
     }
     if color {
@@ -141,9 +141,9 @@ pub fn render_braille(frame: &Frame, color: bool) -> String {
             }
         }
         if color {
-            out.push_str("\x1b[0m\n");
+            out.push_str("\x1b[0m\x1b[K\r\n");
         } else {
-            out.push('\n');
+            out.push_str("\x1b[K\r\n");
         }
     }
     if color {
@@ -160,17 +160,17 @@ mod tests {
     fn ascii_ramp_maps_dark_to_space_and_bright_to_at() {
         let frame = Frame::new(2, 1, vec![0, 0, 0, 255, 255, 255]);
         let out = render_ascii(&frame, false);
-        assert_eq!(out, " @\n");
+        assert_eq!(out, " @\x1b[K\r\n");
     }
 
     #[test]
     fn ascii_render_preserves_dimensions_with_newlines() {
         let frame = Frame::new(3, 2, vec![0; 3 * 2 * 3]);
         let out = render_ascii(&frame, false);
-        let lines: Vec<&str> = out.lines().collect();
+        let lines: Vec<&str> = out.split("\r\n").filter(|l| !l.is_empty()).collect();
         assert_eq!(lines.len(), 2);
-        assert_eq!(lines[0].chars().count(), 3);
-        assert_eq!(lines[1].chars().count(), 3);
+        assert_eq!(lines[0].replace("\x1b[K", "").chars().count(), 3);
+        assert_eq!(lines[1].replace("\x1b[K", "").chars().count(), 3);
     }
 
     #[test]
@@ -199,7 +199,7 @@ mod tests {
         // top row bright, bottom row dark -> '▀' per column
         let frame = Frame::new(2, 2, vec![255, 255, 255, 255, 255, 255, 0, 0, 0, 0, 0, 0]);
         let out = render_blocks(&frame, false);
-        assert_eq!(out, "▀▀\n");
+        assert_eq!(out, "▀▀\x1b[K\r\n");
     }
 
     #[test]
@@ -207,9 +207,9 @@ mod tests {
         let full = Frame::new(1, 2, vec![255, 255, 255, 255, 255, 255]);
         let empty = Frame::new(1, 2, vec![0, 0, 0, 0, 0, 0]);
         let bottom = Frame::new(1, 2, vec![0, 0, 0, 255, 255, 255]);
-        assert_eq!(render_blocks(&full, false), "█\n");
-        assert_eq!(render_blocks(&empty, false), " \n");
-        assert_eq!(render_blocks(&bottom, false), "▄\n");
+        assert_eq!(render_blocks(&full, false), "█\x1b[K\r\n");
+        assert_eq!(render_blocks(&empty, false), " \x1b[K\r\n");
+        assert_eq!(render_blocks(&bottom, false), "▄\x1b[K\r\n");
     }
 
     #[test]
@@ -217,7 +217,7 @@ mod tests {
         // 1x3 => 2 terminal rows; missing bottom pixel of last cell is black.
         let frame = Frame::new(1, 3, vec![255, 255, 255, 0, 0, 0, 255, 255, 255]);
         let out = render_blocks(&frame, false);
-        assert_eq!(out, "▀\n▀\n");
+        assert_eq!(out, "▀\x1b[K\r\n▀\x1b[K\r\n");
     }
 
     #[test]
@@ -232,14 +232,14 @@ mod tests {
     fn braille_blank_for_black() {
         let frame = Frame::new(2, 4, vec![0; 2 * 4 * 3]);
         let out = render_braille(&frame, false);
-        assert_eq!(out, "\u{2800}\n");
+        assert_eq!(out, "\u{2800}\x1b[K\r\n");
     }
 
     #[test]
     fn braille_full_for_white() {
         let frame = Frame::new(2, 4, vec![255; 2 * 4 * 3]);
         let out = render_braille(&frame, false);
-        assert_eq!(out, "\u{28FF}\n");
+        assert_eq!(out, "\u{28FF}\x1b[K\r\n");
     }
 
     #[test]
@@ -251,7 +251,7 @@ mod tests {
         rgb[2] = 255;
         let frame = Frame::new(2, 4, rgb);
         let out = render_braille(&frame, false);
-        assert_eq!(out, "\u{2801}\n"); // dot 1 only
+        assert_eq!(out, "\u{2801}\x1b[K\r\n"); // dot 1 only
     }
 
     #[test]
