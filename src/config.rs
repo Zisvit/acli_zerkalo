@@ -7,6 +7,8 @@ pub enum RenderMode {
     Braille,
     Shade,
     Edge,
+    Dither,
+    Quadrant,
 }
 
 impl RenderMode {
@@ -17,7 +19,9 @@ impl RenderMode {
             Self::Ascii => Self::Braille,
             Self::Braille => Self::Shade,
             Self::Shade => Self::Edge,
-            Self::Edge => Self::Blocks,
+            Self::Edge => Self::Dither,
+            Self::Dither => Self::Quadrant,
+            Self::Quadrant => Self::Blocks,
         }
     }
 
@@ -28,6 +32,8 @@ impl RenderMode {
             Self::Braille => "braille",
             Self::Shade => "shade",
             Self::Edge => "edge",
+            Self::Dither => "dither",
+            Self::Quadrant => "quadrant",
         }
     }
 }
@@ -42,7 +48,11 @@ impl std::str::FromStr for RenderMode {
             "braille" => Ok(Self::Braille),
             "shade" | "shades" => Ok(Self::Shade),
             "edge" | "edges" => Ok(Self::Edge),
-            _ => bail!("unknown mode '{s}' (expected: blocks|ascii|braille|shade|edge)"),
+            "dither" => Ok(Self::Dither),
+            "quadrant" | "quad" => Ok(Self::Quadrant),
+            _ => bail!(
+                "unknown mode '{s}' (expected: blocks|ascii|braille|shade|edge|dither|quadrant)"
+            ),
         }
     }
 }
@@ -127,7 +137,7 @@ pub fn print_help() {
     println!("acli-zerkalo - terminal camera mirror (ASCII/blocks/braille/shade/edge)");
     println!();
     println!("USAGE:");
-    println!("  acli-zerkalo [--device /dev/video0] [--fps 30] [--mode blocks|ascii|braille|shade|edge] [--no-color] [--no-mirror]");
+    println!("  acli-zerkalo [--device /dev/video0] [--fps 30] [--mode blocks|ascii|braille|shade|edge|dither|quadrant] [--no-color] [--no-mirror]");
     println!();
     println!("OPTIONS:");
     println!("  --device <path>   Camera device (default: /dev/video0)");
@@ -198,6 +208,8 @@ mod tests {
         assert_eq!(RenderMode::Ascii.next(), RenderMode::Braille);
         assert_eq!(RenderMode::Braille.next(), RenderMode::Shade);
         assert_eq!(RenderMode::Shade.next(), RenderMode::Edge);
-        assert_eq!(RenderMode::Edge.next(), RenderMode::Blocks);
+        assert_eq!(RenderMode::Edge.next(), RenderMode::Dither);
+        assert_eq!(RenderMode::Dither.next(), RenderMode::Quadrant);
+        assert_eq!(RenderMode::Quadrant.next(), RenderMode::Blocks);
     }
 }

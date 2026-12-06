@@ -23,7 +23,7 @@ acli-zerkalo [--device /dev/video0] [--fps 30] [--mode blocks|ascii|braille] [--
 ## Controls
 
 - `q` / `Esc` — quit
-- `m` — switch mode (`blocks` -> `ascii` -> `braille` -> `shade` -> `edge`)
+- `m` — switch mode (`blocks` -> `ascii` -> `braille` -> `shade` -> `edge` -> `dither` -> `quadrant`)
 - `c` — toggle color
 - `f` — toggle horizontal mirror
 - `+` / `-` — grain up/down (coarser/finer), independently

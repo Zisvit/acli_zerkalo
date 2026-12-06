@@ -304,6 +304,202 @@ pub fn render_edge_into(frame: &Frame, color: bool, out: &mut Vec<u8>) {
     }
 }
 
+pub fn render_dither_into(frame: &Frame, color: bool, out: &mut Vec<u8>) {
+    out.clear();
+    let w = frame.width as usize;
+    let h = frame.height as usize;
+    out.reserve(w * h * 16);
+    // luminance buffer for Floyd-Steinberg error diffusion
+    let mut lum = vec![0i16; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            let (r, g, b) = frame.get_pixel(x as u32, y as u32);
+            lum[y * w + x] = luma(r, g, b) as i16;
+        }
+    }
+    let levels = (ASCII_RAMP.len() - 1) as i16;
+    for y in 0..h {
+        for x in 0..w {
+            let idx_l = y * w + x;
+            let old = lum[idx_l].clamp(0, 255);
+            let level = ((old as i32 * levels as i32 + 127) / 255) as i16;
+            let new_val = (level as i32 * 255 / levels as i32) as i16;
+            let err = old - new_val;
+            lum[idx_l] = new_val;
+            // distribute error
+            if x + 1 < w {
+                lum[idx_l + 1] = (lum[idx_l + 1] + err * 7 / 16).clamp(0, 255);
+            }
+            if y + 1 < h {
+                if x > 0 {
+                    lum[(y + 1) * w + (x - 1)] =
+                        (lum[(y + 1) * w + (x - 1)] + err * 3 / 16).clamp(0, 255);
+                }
+                lum[(y + 1) * w + x] = (lum[(y + 1) * w + x] + err * 5 / 16).clamp(0, 255);
+                if x + 1 < w {
+                    lum[(y + 1) * w + (x + 1)] =
+                        (lum[(y + 1) * w + (x + 1)] + err / 16).clamp(0, 255);
+                }
+            }
+            let ch = ASCII_RAMP[level.clamp(0, levels) as usize];
+            if color {
+                let (r, g, b) = frame.get_pixel(x as u32, y as u32);
+                push_fg(out, r, g, b);
+            }
+            out.push(ch);
+        }
+        if color {
+            out.extend_from_slice(b"\x1b[0m\x1b[K\r\n");
+        } else {
+            out.extend_from_slice(b"\x1b[K\r\n");
+        }
+    }
+    if color {
+        out.extend_from_slice(b"\x1b[0m");
+    }
+}
+
+#[allow(dead_code)]
+pub fn render_dither(frame: &Frame, color: bool) -> String {
+    let mut out = Vec::with_capacity(frame.width as usize * frame.height as usize * 12);
+    render_dither_into(frame, color, &mut out);
+    String::from_utf8(out).expect("dither output should be valid UTF-8")
+}
+
+fn quadrant_char(mask: u8) -> char {
+    // mask bits: TL=1, TR=2, BL=4, BR=8
+    match mask {
+        0b0000 => ' ',
+        0b0001 => '▘',
+        0b0010 => '▝',
+        0b0011 => '▀',
+        0b0100 => '▖',
+        0b0101 => '▌',
+        0b0110 => '▞',
+        0b0111 => '▛',
+        0b1000 => '▗',
+        0b1001 => '▚',
+        0b1010 => '▐',
+        0b1011 => '▜',
+        0b1100 => '▄',
+        0b1101 => '▙',
+        0b1110 => '▟',
+        0b1111 => '█',
+        _ => ' ',
+    }
+}
+
+pub fn render_quadrant_into(frame: &Frame, color: bool, out: &mut Vec<u8>) {
+    out.clear();
+    let cols = frame.width.div_ceil(2);
+    let rows = frame.height.div_ceil(2);
+    out.reserve((cols as usize) * (rows as usize) * 20);
+    for cy in 0..rows {
+        for cx in 0..cols {
+            // sample 2x2 pixels
+            let mut mask = 0u8;
+            let mut r_sum = 0u32;
+            let mut g_sum = 0u32;
+            let mut b_sum = 0u32;
+            let mut count = 0u32;
+            let mut fg_r = 0u32;
+            let mut fg_g = 0u32;
+            let mut fg_b = 0u32;
+            let mut fg_n = 0u32;
+            let mut bg_r = 0u32;
+            let mut bg_g = 0u32;
+            let mut bg_b = 0u32;
+            let mut bg_n = 0u32;
+            let coords = [(0u32, 0u32, 1u8), (1, 0, 2u8), (0, 1, 4u8), (1, 1, 8u8)];
+            // first pass compute average luminance threshold
+            let mut avg_l = 0u32;
+            for (dx, dy, _) in coords {
+                let x = cx * 2 + dx;
+                let y = cy * 2 + dy;
+                if x < frame.width && y < frame.height {
+                    let (r, g, b) = frame.get_pixel(x, y);
+                    avg_l += luma(r, g, b) as u32;
+                    r_sum += r as u32;
+                    g_sum += g as u32;
+                    b_sum += b as u32;
+                    count += 1;
+                }
+            }
+            let threshold = if count > 0 {
+                (avg_l / count) as u8
+            } else {
+                128
+            };
+            // use a fixed threshold biased by local avg for contrast
+            let t = threshold.clamp(64, 220);
+            for (dx, dy, bit) in coords {
+                let x = cx * 2 + dx;
+                let y = cy * 2 + dy;
+                let (r, g, b) = if x < frame.width && y < frame.height {
+                    frame.get_pixel(x, y)
+                } else {
+                    (0, 0, 0)
+                };
+                let lum = luma(r, g, b);
+                if lum >= t {
+                    mask |= bit;
+                    fg_r += r as u32;
+                    fg_g += g as u32;
+                    fg_b += b as u32;
+                    fg_n += 1;
+                } else {
+                    bg_r += r as u32;
+                    bg_g += g as u32;
+                    bg_b += b as u32;
+                    bg_n += 1;
+                }
+            }
+            let ch = quadrant_char(mask);
+            if color {
+                let (fr, fg, fb) = if fg_n > 0 {
+                    (
+                        (fg_r / fg_n) as u8,
+                        (fg_g / fg_n) as u8,
+                        (fg_b / fg_n) as u8,
+                    )
+                } else {
+                    (
+                        (r_sum.max(1) / count.max(1)) as u8,
+                        (g_sum.max(1) / count.max(1)) as u8,
+                        (b_sum.max(1) / count.max(1)) as u8,
+                    )
+                };
+                let (br, bg, bb) = if bg_n > 0 {
+                    (
+                        (bg_r / bg_n) as u8,
+                        (bg_g / bg_n) as u8,
+                        (bg_b / bg_n) as u8,
+                    )
+                } else {
+                    (0, 0, 0)
+                };
+                push_fg_bg(out, fr, fg, fb, br, bg, bb);
+            }
+            push_utf8(out, ch);
+        }
+        if color {
+            out.extend_from_slice(b"\x1b[0m\x1b[K\r\n");
+        } else {
+            out.extend_from_slice(b"\x1b[K\r\n");
+        }
+    }
+    if color {
+        out.extend_from_slice(b"\x1b[0m");
+    }
+}
+
+#[allow(dead_code)]
+pub fn render_quadrant(frame: &Frame, color: bool) -> String {
+    let mut out = Vec::with_capacity(frame.width as usize * frame.height as usize * 10);
+    render_quadrant_into(frame, color, &mut out);
+    String::from_utf8(out).expect("quadrant output should be valid UTF-8")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -432,5 +628,23 @@ mod tests {
         let first = out.split("\x1b[K").next().unwrap();
         assert!(first.chars().all(|c| c == ' '));
         assert_eq!(first.chars().count(), 3);
+    }
+
+    #[test]
+    fn dither_renders_expected_dimensions() {
+        let frame = Frame::new(4, 2, vec![128; 4 * 2 * 3]);
+        let out = render_dither(&frame, false);
+        let lines: Vec<&str> = out.split("\x1b[K\r\n").filter(|l| !l.is_empty()).collect();
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].chars().count(), 4);
+    }
+
+    #[test]
+    fn quadrant_renders_one_cell_per_2x2() {
+        let frame = Frame::new(2, 2, vec![255; 2 * 2 * 3]);
+        let out = render_quadrant(&frame, false);
+        let first = out.split("\x1b[K").next().unwrap();
+        assert_eq!(first.chars().count(), 1);
+        assert_eq!(first, "█");
     }
 }
