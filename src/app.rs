@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 use crossterm::cursor::{Hide, Show};
-use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use crossterm::execute;
 use crossterm::terminal::{
     self, disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen,
@@ -20,7 +20,10 @@ impl TerminalGuard {
     fn enter() -> Result<Self> {
         enable_raw_mode().context("failed to enable raw mode")?;
         let mut out = stdout();
-        execute!(out, EnterAlternateScreen, Hide).context("failed to enter alternate screen")?;
+        if let Err(e) = execute!(out, EnterAlternateScreen, Hide) {
+            let _ = disable_raw_mode();
+            return Err(e).context("failed to enter alternate screen");
+        }
         Ok(Self)
     }
 }
@@ -122,9 +125,14 @@ fn take_error(err_slot: &Arc<Mutex<Option<String>>>) -> Option<String> {
 }
 
 fn handle_key(key: KeyEvent, state: &mut AppState) {
+    if key.kind != KeyEventKind::Press {
+        return;
+    }
     match key.code {
         KeyCode::Char('q') | KeyCode::Esc => state.running = false,
-        KeyCode::Char('c') if key.modifiers == KeyModifiers::CONTROL => state.running = false,
+        KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+            state.running = false
+        }
         KeyCode::Char('m') => state.mode = state.mode.next(),
         KeyCode::Char('c') => state.color = !state.color,
         KeyCode::Char('f') => state.mirror = !state.mirror,
@@ -238,5 +246,42 @@ mod tests {
         let out = render_frame(&frame, 40, 20, &state);
         assert!(out.contains("blocks"));
         assert!(out.contains("quit"));
+    }
+
+    #[test]
+    fn handle_key_ctrl_c_esc_and_bounds() {
+        let mut state = AppState::from_config(&cfg());
+        state.fps = 1;
+        handle_key(
+            KeyEvent::new(KeyCode::Char('-'), KeyModifiers::NONE),
+            &mut state,
+        );
+        assert_eq!(state.fps, 1);
+        state.fps = 60;
+        handle_key(
+            KeyEvent::new(KeyCode::Char('+'), KeyModifiers::NONE),
+            &mut state,
+        );
+        assert_eq!(state.fps, 60);
+
+        let mut state = AppState::from_config(&cfg());
+        handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), &mut state);
+        assert!(!state.running);
+
+        let mut state = AppState::from_config(&cfg());
+        handle_key(
+            KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
+            &mut state,
+        );
+        assert!(!state.running);
+    }
+
+    #[test]
+    fn handle_key_ignores_release_events() {
+        let mut state = AppState::from_config(&cfg());
+        let mut release = KeyEvent::new(KeyCode::Char('m'), KeyModifiers::NONE);
+        release.kind = crossterm::event::KeyEventKind::Release;
+        handle_key(release, &mut state);
+        assert_eq!(state.mode, RenderMode::Blocks);
     }
 }
