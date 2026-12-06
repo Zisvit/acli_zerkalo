@@ -39,6 +39,7 @@ pub fn flip_horizontal(frame: &Frame) -> Frame {
 /// Resize using nearest-neighbor to exact target size.
 pub fn resize_nearest(frame: &Frame, target_w: u32, target_h: u32) -> Frame {
     assert!(target_w > 0 && target_h > 0);
+    assert!(frame.width > 0 && frame.height > 0);
     let mut out = vec![0u8; (target_w * target_h * 3) as usize];
     for ty in 0..target_h {
         let sy = ((ty as u64 * frame.height as u64) / target_h as u64) as u32;
@@ -133,5 +134,16 @@ mod tests {
         let (w, h) = fit_to_terminal(640, 480, 10, 5, 2.0);
         assert!((1..=10).contains(&w));
         assert!((1..=5).contains(&h));
+    }
+
+    #[test]
+    #[should_panic]
+    fn resize_nearest_rejects_zero_source() {
+        let f = Frame {
+            width: 0,
+            height: 2,
+            rgb: vec![],
+        };
+        let _ = resize_nearest(&f, 2, 2);
     }
 }
