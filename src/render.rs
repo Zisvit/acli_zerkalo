@@ -30,6 +30,51 @@ pub fn render_ascii(frame: &Frame, color: bool) -> String {
     out
 }
 
+/// Render using upper half-block '▀'.
+/// `frame` must be sized to (cols, rows*2) pixels: two vertical pixels per terminal cell.
+pub fn render_blocks(frame: &Frame, color: bool) -> String {
+    let cols = frame.width;
+    let rows = (frame.height + 1) / 2;
+    let mut out = String::with_capacity((cols * rows * 40) as usize);
+    for row in 0..rows {
+        let top_y = row * 2;
+        let bot_y = top_y + 1;
+        for x in 0..cols {
+            let (tr, tg, tb) = frame.get_pixel(x, top_y);
+            let (br, bg, bb) = if bot_y < frame.height {
+                frame.get_pixel(x, bot_y)
+            } else {
+                (0, 0, 0)
+            };
+            if color {
+                out.push_str(&format!(
+                    "\x1b[38;2;{tr};{tg};{tb}m\x1b[48;2;{br};{bg};{bb}m▀"
+                ));
+            } else {
+                // monochrome: pick char by average luminance of top/bottom
+                let top_l = luma(tr, tg, tb);
+                let bot_l = luma(br, bg, bb);
+                let ch = match (top_l >= 128, bot_l >= 128) {
+                    (true, true) => '█',
+                    (true, false) => '▀',
+                    (false, true) => '▄',
+                    (false, false) => ' ',
+                };
+                out.push(ch);
+            }
+        }
+        if color {
+            out.push_str("\x1b[0m\n");
+        } else {
+            out.push('\n');
+        }
+    }
+    if color {
+        out.push_str("\x1b[0m");
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -57,5 +102,36 @@ mod tests {
         let out = render_ascii(&frame, true);
         assert!(out.contains("\x1b[38;2;10;20;30m"));
         assert!(out.ends_with("\x1b[0m"));
+    }
+
+    #[test]
+    fn blocks_two_pixels_become_one_cell() {
+        // 1 col x 2 rows pixels -> 1 cell
+        let frame = Frame::new(1, 2, vec![255, 0, 0, 0, 0, 255]);
+        let out = render_blocks(&frame, true);
+        assert!(out.contains("\x1b[38;2;255;0;0m"));
+        assert!(out.contains("\x1b[48;2;0;0;255m"));
+        assert!(out.contains('▀'));
+        // 1 row of content (+ final reset line per Task 3 convention)
+        let content_lines: Vec<&str> = out.lines().filter(|l| l.contains('▀')).collect();
+        assert_eq!(content_lines.len(), 1);
+    }
+
+    #[test]
+    fn blocks_mono_uses_half_blocks() {
+        // top bright, bottom dark -> '▀'
+        let frame = Frame::new(1, 2, vec![255, 255, 255, 0, 0, 0]);
+        let out = render_blocks(&frame, false);
+        assert_eq!(out, "▀\n");
+    }
+
+    #[test]
+    fn blocks_mono_full_and_empty() {
+        let full = Frame::new(1, 2, vec![255, 255, 255, 255, 255, 255]);
+        let empty = Frame::new(1, 2, vec![0, 0, 0, 0, 0, 0]);
+        let bottom = Frame::new(1, 2, vec![0, 0, 0, 255, 255, 255]);
+        assert_eq!(render_blocks(&full, false), "█\n");
+        assert_eq!(render_blocks(&empty, false), " \n");
+        assert_eq!(render_blocks(&bottom, false), "▄\n");
     }
 }
