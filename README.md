@@ -26,12 +26,13 @@ acli-zerkalo [--device /dev/video0] [--fps 30] [--mode blocks|ascii|braille] [--
 - `m` — switch mode (`blocks` -> `ascii` -> `braille`)
 - `c` — toggle color
 - `f` — toggle horizontal mirror
-- `+` / `-` — FPS up/down
+- `+` / `-` — grain up/down (coarser/finer), independently
+- `9` / `0` — FPS down/up
 - `p` — pause/resume frame
 - `d` — quality/detail preset (`full/high/balanced/fast`)
 - `[` / `]` — brightness down/up
 - `,` / `.` — contrast down/up
-- `r` — reset tuning (quality/brightness/contrast/pause)
+- `r` — reset tuning (grain/quality/brightness/contrast/pause)
 - `h` — show/hide in-app help
 
 ## Test

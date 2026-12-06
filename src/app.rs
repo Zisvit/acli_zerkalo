@@ -85,6 +85,7 @@ struct AppState {
     quality: Quality,
     brightness: i16, // -100..100
     contrast: i16,   // 50..200 (percent)
+    grain: u16,      // 50..300 (%), 100 = normal, higher = coarser
 }
 
 impl AppState {
@@ -100,6 +101,7 @@ impl AppState {
             quality: Quality::Full,
             brightness: 0,
             contrast: 100,
+            grain: 100,
         }
     }
 }
@@ -244,12 +246,24 @@ fn handle_key(key: KeyEvent, state: &mut AppState) -> bool {
             true
         }
         KeyCode::Char('+') | KeyCode::Char('=') => {
+            let next = (state.grain + 10).min(300);
+            let changed = next != state.grain;
+            state.grain = next;
+            changed
+        }
+        KeyCode::Char('-') | KeyCode::Char('_') => {
+            let next = state.grain.saturating_sub(10).max(20);
+            let changed = next != state.grain;
+            state.grain = next;
+            changed
+        }
+        KeyCode::Char('0') => {
             let next = (state.fps.saturating_add(1)).min(60);
             let changed = next != state.fps;
             state.fps = next;
             changed
         }
-        KeyCode::Char('-') => {
+        KeyCode::Char('9') => {
             let next = (state.fps.saturating_sub(1)).max(1);
             let changed = next != state.fps;
             state.fps = next;
@@ -295,11 +309,13 @@ fn handle_key(key: KeyEvent, state: &mut AppState) -> bool {
             let changed = state.brightness != 0
                 || state.contrast != 100
                 || state.quality != Quality::Full
-                || state.paused;
+                || state.paused
+                || state.grain != 100;
             state.brightness = 0;
             state.contrast = 100;
             state.quality = Quality::Full;
             state.paused = false;
+            state.grain = 100;
             changed
         }
         _ => false,
@@ -343,11 +359,12 @@ fn render_frame_into(
         }
     };
 
-    // Quality scale reduces internal render resolution for performance tuning.
-    let scale = state.quality.scale();
-    if scale < 1.0 {
-        grid_w = ((grid_w as f32 * scale).round() as u32).max(1);
-        grid_h = ((grid_h as f32 * scale).round() as u32).max(1);
+    // Quality/grain scale adjusts render resolution independently.
+    // grain > 100 => coarser (fewer cells), grain < 100 => finer (more cells, capped by terminal).
+    let scale = state.quality.scale() * (100.0 / state.grain as f32);
+    if (scale - 1.0).abs() > 0.001 {
+        grid_w = ((grid_w as f32 * scale).round() as u32).clamp(1, cols);
+        grid_h = ((grid_h as f32 * scale).round() as u32).clamp(1, draw_rows);
         match state.mode {
             RenderMode::Blocks => {
                 pixel_w = grid_w;
@@ -381,13 +398,14 @@ fn render_frame_into(
 
     let paused = if state.paused { " paused" } else { "" };
     let status = format!(
-        "\x1b[0m\x1b[2m[{}] {}x{} color:{} mirror:{} fps:{} q:{} bri:{} con:{}{}  (h help, q quit)\x1b[0m\x1b[K",
+        "\x1b[0m\x1b[2m[{}] {}x{} color:{} mirror:{} fps:{} grain:{}% q:{} bri:{} con:{}{}  (h help, q quit)\x1b[0m\x1b[K",
         state.mode.as_str(),
         grid_w,
         grid_h,
         if state.color { "on" } else { "off" },
         if state.mirror { "on" } else { "off" },
         state.fps,
+        state.grain,
         state.quality.label(),
         state.brightness,
         state.contrast,
@@ -396,7 +414,8 @@ fn render_frame_into(
     out.extend_from_slice(status.as_bytes());
 
     if state.show_help {
-        let help1 = "\r\n\x1b[2mkeys: q/esc quit  m mode  c color  f mirror  +/- fps  p pause  d quality\x1b[0m\x1b[K";
+        let help1 =
+            "\r\n\x1b[2mkeys: q/esc quit  m mode  c color  f mirror  +/- grain  9/0 fps  p pause  d quality\x1b[0m\x1b[K";
         let help2 =
             "\r\n\x1b[2m      [ ] brightness  , . contrast  r reset  h hide help\x1b[0m\x1b[K";
         out.extend_from_slice(help1.as_bytes());
@@ -434,18 +453,28 @@ mod tests {
     }
 
     #[test]
-    fn handle_key_quit_and_fps() {
+    fn handle_key_quit_fps_and_grain() {
         let mut state = AppState::from_config(&cfg());
         handle_key(
-            KeyEvent::new(KeyCode::Char('+'), KeyModifiers::NONE),
+            KeyEvent::new(KeyCode::Char('0'), KeyModifiers::NONE),
             &mut state,
         );
         assert_eq!(state.fps, 31);
         handle_key(
-            KeyEvent::new(KeyCode::Char('-'), KeyModifiers::NONE),
+            KeyEvent::new(KeyCode::Char('9'), KeyModifiers::NONE),
             &mut state,
         );
         assert_eq!(state.fps, 30);
+        handle_key(
+            KeyEvent::new(KeyCode::Char('+'), KeyModifiers::NONE),
+            &mut state,
+        );
+        assert_eq!(state.grain, 110);
+        handle_key(
+            KeyEvent::new(KeyCode::Char('-'), KeyModifiers::NONE),
+            &mut state,
+        );
+        assert_eq!(state.grain, 100);
         handle_key(
             KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE),
             &mut state,
@@ -467,16 +496,29 @@ mod tests {
         let mut state = AppState::from_config(&cfg());
         state.fps = 1;
         handle_key(
-            KeyEvent::new(KeyCode::Char('-'), KeyModifiers::NONE),
+            KeyEvent::new(KeyCode::Char('9'), KeyModifiers::NONE),
             &mut state,
         );
         assert_eq!(state.fps, 1);
         state.fps = 60;
         handle_key(
-            KeyEvent::new(KeyCode::Char('+'), KeyModifiers::NONE),
+            KeyEvent::new(KeyCode::Char('0'), KeyModifiers::NONE),
             &mut state,
         );
         assert_eq!(state.fps, 60);
+
+        state.grain = 20;
+        handle_key(
+            KeyEvent::new(KeyCode::Char('-'), KeyModifiers::NONE),
+            &mut state,
+        );
+        assert_eq!(state.grain, 20);
+        state.grain = 300;
+        handle_key(
+            KeyEvent::new(KeyCode::Char('+'), KeyModifiers::NONE),
+            &mut state,
+        );
+        assert_eq!(state.grain, 300);
 
         let mut state = AppState::from_config(&cfg());
         handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), &mut state);
@@ -538,6 +580,11 @@ mod tests {
         );
         assert_eq!(state.contrast, 100);
         handle_key(
+            KeyEvent::new(KeyCode::Char('+'), KeyModifiers::NONE),
+            &mut state,
+        );
+        assert_eq!(state.grain, 110);
+        handle_key(
             KeyEvent::new(KeyCode::Char('r'), KeyModifiers::NONE),
             &mut state,
         );
@@ -545,5 +592,6 @@ mod tests {
         assert!(!state.paused);
         assert_eq!(state.brightness, 0);
         assert_eq!(state.contrast, 100);
+        assert_eq!(state.grain, 100);
     }
 }
