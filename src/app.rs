@@ -58,7 +58,7 @@ impl AppState {
 }
 
 pub fn run(cfg: Config) -> Result<()> {
-    let shared: Arc<Mutex<Option<Frame>>> = Arc::new(Mutex::new(None));
+    let shared: Arc<Mutex<Option<Arc<Frame>>>> = Arc::new(Mutex::new(None));
     let err_slot: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
     let _capture = spawn_capture_thread(
         cfg.device.clone(),
@@ -159,21 +159,17 @@ fn render_frame_into(frame: &Frame, cols: u16, rows: u16, state: &AppState, out:
     // reserve one row for status line
     let draw_rows = rows.saturating_sub(1).max(1);
 
-    // Cap render grid to keep FPS stable on very large terminals/zooms.
-    let max_cols = cols.min(300);
-    let max_rows = draw_rows.min(160);
-
     let (grid_w, grid_h, pixel_w, pixel_h) = match state.mode {
         RenderMode::Blocks => {
-            let (gw, gh) = fit_to_terminal(frame.width, frame.height, max_cols, max_rows, 2.0);
+            let (gw, gh) = fit_to_terminal(frame.width, frame.height, cols, draw_rows, 2.0);
             (gw, gh, gw, gh * 2)
         }
         RenderMode::Ascii => {
-            let (gw, gh) = fit_to_terminal(frame.width, frame.height, max_cols, max_rows, 2.0);
+            let (gw, gh) = fit_to_terminal(frame.width, frame.height, cols, draw_rows, 2.0);
             (gw, gh, gw, gh)
         }
         RenderMode::Braille => {
-            let (gw, gh) = fit_to_terminal(frame.width, frame.height, max_cols, max_rows, 2.0);
+            let (gw, gh) = fit_to_terminal(frame.width, frame.height, cols, draw_rows, 2.0);
             (gw, gh, gw * 2, gh * 4)
         }
     };

@@ -87,7 +87,7 @@ fn decode_frame(bytes: &[u8], width: u32, height: u32, fmt: PixelFormat) -> Resu
 /// Returns join handle (thread runs until process exit; on fatal error it stops updating).
 pub fn spawn_capture_thread(
     device: String,
-    shared: Arc<Mutex<Option<Frame>>>,
+    shared: Arc<Mutex<Option<Arc<Frame>>>>,
     err_slot: Arc<Mutex<Option<String>>>,
 ) -> thread::JoinHandle<()> {
     thread::spawn(move || {
@@ -98,7 +98,7 @@ pub fn spawn_capture_thread(
     })
 }
 
-fn capture_loop(device: &str, shared: &Arc<Mutex<Option<Frame>>>) -> Result<()> {
+fn capture_loop(device: &str, shared: &Arc<Mutex<Option<Arc<Frame>>>>) -> Result<()> {
     use v4l::buffer::Type;
     use v4l::io::mmap::Stream;
     use v4l::io::traits::CaptureStream;
@@ -131,7 +131,7 @@ fn capture_loop(device: &str, shared: &Arc<Mutex<Option<Frame>>>) -> Result<()> 
         None => bail!("camera returned unsupported pixel format {}", fmt.fourcc),
     };
 
-    let mut stream = Stream::with_buffers(&dev, Type::VideoCapture, 4)
+    let mut stream = Stream::with_buffers(&dev, Type::VideoCapture, 2)
         .context("failed to create capture stream")?;
 
     loop {
@@ -139,7 +139,7 @@ fn capture_loop(device: &str, shared: &Arc<Mutex<Option<Frame>>>) -> Result<()> 
         match decode_frame(buf, width, height, actual) {
             Ok(frame) => {
                 let mut slot = shared.lock().unwrap_or_else(|p| p.into_inner());
-                *slot = Some(frame);
+                *slot = Some(Arc::new(frame));
             }
             Err(_) => {
                 // skip bad frame, keep going
