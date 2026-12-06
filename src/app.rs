@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use crate::capture::spawn_capture_thread;
 use crate::config::{Config, RenderMode};
-use crate::frame::{fit_to_terminal, resize_nearest_into, Frame};
+use crate::frame::{adjust_brightness_contrast, fit_to_terminal, resize_nearest_into, Frame};
 use crate::render::{render_ascii_into, render_blocks_into, render_braille_into};
 
 struct TerminalGuard;
@@ -37,12 +37,54 @@ impl Drop for TerminalGuard {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Quality {
+    Full,
+    High,
+    Balanced,
+    Fast,
+}
+
+impl Quality {
+    fn next(self) -> Self {
+        match self {
+            Self::Full => Self::High,
+            Self::High => Self::Balanced,
+            Self::Balanced => Self::Fast,
+            Self::Fast => Self::Full,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Full => "full",
+            Self::High => "high",
+            Self::Balanced => "balanced",
+            Self::Fast => "fast",
+        }
+    }
+
+    fn scale(self) -> f32 {
+        match self {
+            Self::Full => 1.0,
+            Self::High => 0.75,
+            Self::Balanced => 0.5,
+            Self::Fast => 0.35,
+        }
+    }
+}
+
 struct AppState {
     mode: RenderMode,
     color: bool,
     mirror: bool,
     fps: u8,
     running: bool,
+    paused: bool,
+    show_help: bool,
+    quality: Quality,
+    brightness: i16, // -100..100
+    contrast: i16,   // 50..200 (percent)
 }
 
 impl AppState {
@@ -53,6 +95,11 @@ impl AppState {
             mirror: cfg.mirror,
             fps: cfg.fps.clamp(1, 60),
             running: true,
+            paused: false,
+            show_help: false,
+            quality: Quality::Full,
+            brightness: 0,
+            contrast: 100,
         }
     }
 }
@@ -78,6 +125,7 @@ pub fn run(cfg: Config) -> Result<()> {
     let mut last_frame_ptr: usize = 0;
     let mut last_cols: u16 = 0;
     let mut last_rows: u16 = 0;
+    let mut frozen_frame: Option<Arc<Frame>> = None;
 
     while state.running {
         if let Some(msg) = take_error(&err_slot) {
@@ -102,10 +150,18 @@ pub fn run(cfg: Config) -> Result<()> {
         }
 
         if last_draw.elapsed() >= frame_interval {
-            let frame = {
+            let incoming = {
                 let slot = shared.lock().unwrap_or_else(|p| p.into_inner());
                 slot.clone()
             };
+            if !state.paused {
+                if incoming.is_some() {
+                    frozen_frame = incoming;
+                }
+            } else if frozen_frame.is_none() {
+                frozen_frame = incoming;
+            }
+            let frame = frozen_frame.clone();
             let (cols, rows) = terminal::size().context("failed to read terminal size")?;
             let size_changed = cols != last_cols || rows != last_rows;
             let frame_ptr = frame.as_ref().map(|f| Arc::as_ptr(f) as usize).unwrap_or(0);
@@ -199,6 +255,53 @@ fn handle_key(key: KeyEvent, state: &mut AppState) -> bool {
             state.fps = next;
             changed
         }
+        KeyCode::Char('p') => {
+            state.paused = !state.paused;
+            true
+        }
+        KeyCode::Char('h') | KeyCode::Char('?') => {
+            state.show_help = !state.show_help;
+            true
+        }
+        KeyCode::Char('d') => {
+            state.quality = state.quality.next();
+            true
+        }
+        KeyCode::Char('[') => {
+            let next = (state.brightness - 5).max(-100);
+            let changed = next != state.brightness;
+            state.brightness = next;
+            changed
+        }
+        KeyCode::Char(']') => {
+            let next = (state.brightness + 5).min(100);
+            let changed = next != state.brightness;
+            state.brightness = next;
+            changed
+        }
+        KeyCode::Char(',') => {
+            let next = (state.contrast - 10).max(20);
+            let changed = next != state.contrast;
+            state.contrast = next;
+            changed
+        }
+        KeyCode::Char('.') => {
+            let next = (state.contrast + 10).min(250);
+            let changed = next != state.contrast;
+            state.contrast = next;
+            changed
+        }
+        KeyCode::Char('r') => {
+            let changed = state.brightness != 0
+                || state.contrast != 100
+                || state.quality != Quality::Full
+                || state.paused;
+            state.brightness = 0;
+            state.contrast = 100;
+            state.quality = Quality::Full;
+            state.paused = false;
+            changed
+        }
         _ => false,
     }
 }
@@ -221,10 +324,11 @@ fn render_frame_into(
 ) {
     let cols = cols.max(2) as u32;
     let rows = rows.max(2) as u32;
-    // reserve one row for status line
-    let draw_rows = rows.saturating_sub(1).max(1);
+    // reserve 1 line for status (+ optional help lines)
+    let help_lines = if state.show_help { 2 } else { 0 };
+    let draw_rows = rows.saturating_sub(1 + help_lines).max(1);
 
-    let (grid_w, grid_h, pixel_w, pixel_h) = match state.mode {
+    let (mut grid_w, mut grid_h, mut pixel_w, mut pixel_h) = match state.mode {
         RenderMode::Blocks => {
             let (gw, gh) = fit_to_terminal(frame.width, frame.height, cols, draw_rows, 2.0);
             (gw, gh, gw, gh * 2)
@@ -239,6 +343,27 @@ fn render_frame_into(
         }
     };
 
+    // Quality scale reduces internal render resolution for performance tuning.
+    let scale = state.quality.scale();
+    if scale < 1.0 {
+        grid_w = ((grid_w as f32 * scale).round() as u32).max(1);
+        grid_h = ((grid_h as f32 * scale).round() as u32).max(1);
+        match state.mode {
+            RenderMode::Blocks => {
+                pixel_w = grid_w;
+                pixel_h = (grid_h * 2).max(1);
+            }
+            RenderMode::Ascii => {
+                pixel_w = grid_w;
+                pixel_h = grid_h;
+            }
+            RenderMode::Braille => {
+                pixel_w = (grid_w * 2).max(1);
+                pixel_h = (grid_h * 4).max(1);
+            }
+        }
+    }
+
     resize_nearest_into(
         frame,
         pixel_w.max(1),
@@ -246,6 +371,7 @@ fn render_frame_into(
         state.mirror,
         resized_buf,
     );
+    adjust_brightness_contrast(resized_buf, state.brightness, state.contrast);
 
     match state.mode {
         RenderMode::Blocks => render_blocks_into(resized_buf, state.color, out),
@@ -253,17 +379,29 @@ fn render_frame_into(
         RenderMode::Braille => render_braille_into(resized_buf, state.color, out),
     }
 
-    // status line (no leading \r\n: renderers already end with a newline/reset)
+    let paused = if state.paused { " paused" } else { "" };
     let status = format!(
-        "\x1b[0m\x1b[2m[{}] {}x{} color:{} mirror:{} fps:{}  (q quit, m mode, c color, f flip, +/- fps)\x1b[0m\x1b[K",
+        "\x1b[0m\x1b[2m[{}] {}x{} color:{} mirror:{} fps:{} q:{} bri:{} con:{}{}  (h help, q quit)\x1b[0m\x1b[K",
         state.mode.as_str(),
         grid_w,
         grid_h,
         if state.color { "on" } else { "off" },
         if state.mirror { "on" } else { "off" },
         state.fps,
+        state.quality.label(),
+        state.brightness,
+        state.contrast,
+        paused,
     );
     out.extend_from_slice(status.as_bytes());
+
+    if state.show_help {
+        let help1 = "\r\n\x1b[2mkeys: q/esc quit  m mode  c color  f mirror  +/- fps  p pause  d quality\x1b[0m\x1b[K";
+        let help2 =
+            "\r\n\x1b[2m      [ ] brightness  , . contrast  r reset  h hide help\x1b[0m\x1b[K";
+        out.extend_from_slice(help1.as_bytes());
+        out.extend_from_slice(help2.as_bytes());
+    }
 }
 
 #[cfg(test)]
@@ -359,5 +497,53 @@ mod tests {
         release.kind = crossterm::event::KeyEventKind::Release;
         handle_key(release, &mut state);
         assert_eq!(state.mode, RenderMode::Blocks);
+    }
+
+    #[test]
+    fn handle_key_runtime_tuning() {
+        let mut state = AppState::from_config(&cfg());
+        handle_key(
+            KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE),
+            &mut state,
+        );
+        assert_eq!(state.quality, Quality::High);
+        handle_key(
+            KeyEvent::new(KeyCode::Char('p'), KeyModifiers::NONE),
+            &mut state,
+        );
+        assert!(state.paused);
+        handle_key(
+            KeyEvent::new(KeyCode::Char('h'), KeyModifiers::NONE),
+            &mut state,
+        );
+        assert!(state.show_help);
+        handle_key(
+            KeyEvent::new(KeyCode::Char(']'), KeyModifiers::NONE),
+            &mut state,
+        );
+        assert_eq!(state.brightness, 5);
+        handle_key(
+            KeyEvent::new(KeyCode::Char('['), KeyModifiers::NONE),
+            &mut state,
+        );
+        assert_eq!(state.brightness, 0);
+        handle_key(
+            KeyEvent::new(KeyCode::Char('.'), KeyModifiers::NONE),
+            &mut state,
+        );
+        assert_eq!(state.contrast, 110);
+        handle_key(
+            KeyEvent::new(KeyCode::Char(','), KeyModifiers::NONE),
+            &mut state,
+        );
+        assert_eq!(state.contrast, 100);
+        handle_key(
+            KeyEvent::new(KeyCode::Char('r'), KeyModifiers::NONE),
+            &mut state,
+        );
+        assert_eq!(state.quality, Quality::Full);
+        assert!(!state.paused);
+        assert_eq!(state.brightness, 0);
+        assert_eq!(state.contrast, 100);
     }
 }

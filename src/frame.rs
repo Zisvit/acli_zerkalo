@@ -22,6 +22,22 @@ pub fn luma(r: u8, g: u8, b: u8) -> u8 {
     ((77u16 * r as u16 + 150u16 * g as u16 + 29u16 * b as u16) >> 8) as u8
 }
 
+pub fn adjust_brightness_contrast(frame: &mut Frame, brightness: i16, contrast_pct: i16) {
+    if brightness == 0 && contrast_pct == 100 {
+        return;
+    }
+    let b = brightness as i32;
+    let c = contrast_pct as i32;
+    for px in frame.rgb.chunks_exact_mut(3) {
+        for ch in px.iter_mut() {
+            let mut v = *ch as i32;
+            // contrast around midpoint 128, then brightness
+            v = ((v - 128) * c) / 100 + 128 + b;
+            *ch = v.clamp(0, 255) as u8;
+        }
+    }
+}
+
 #[allow(dead_code)]
 pub fn flip_horizontal(frame: &Frame) -> Frame {
     let mut out = vec![0u8; frame.rgb.len()];
