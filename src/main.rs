@@ -1,3 +1,5 @@
+#[allow(dead_code)]
+mod capture;
 mod config;
 #[allow(dead_code)]
 mod frame;
