@@ -31,7 +31,8 @@ pub fn render_ascii(frame: &Frame, color: bool) -> String {
 }
 
 /// Render using upper half-block '▀'.
-/// `frame` must be sized to (cols, rows*2) pixels: two vertical pixels per terminal cell.
+/// Frame is interpreted as (cols, rows*2) pixels: top pixel -> foreground, bottom -> background.
+/// Odd frame heights are accepted; a missing bottom pixel is treated as black.
 pub fn render_blocks(frame: &Frame, color: bool) -> String {
     let cols = frame.width;
     let rows = (frame.height + 1) / 2;
@@ -51,7 +52,7 @@ pub fn render_blocks(frame: &Frame, color: bool) -> String {
                     "\x1b[38;2;{tr};{tg};{tb}m\x1b[48;2;{br};{bg};{bb}m▀"
                 ));
             } else {
-                // monochrome: pick char by average luminance of top/bottom
+                // monochrome: pick char by per-pixel luma threshold (>= 128)
                 let top_l = luma(tr, tg, tb);
                 let bot_l = luma(br, bg, bb);
                 let ch = match (top_l >= 128, bot_l >= 128) {
@@ -133,5 +134,13 @@ mod tests {
         assert_eq!(render_blocks(&full, false), "█\n");
         assert_eq!(render_blocks(&empty, false), " \n");
         assert_eq!(render_blocks(&bottom, false), "▄\n");
+    }
+
+    #[test]
+    fn blocks_odd_height_treats_missing_bottom_as_black() {
+        // 1x3 => 2 terminal rows; missing bottom pixel of last cell is black.
+        let frame = Frame::new(1, 3, vec![255, 255, 255, 0, 0, 0, 255, 255, 255]);
+        let out = render_blocks(&frame, false);
+        assert_eq!(out, "▀\n▀\n");
     }
 }
