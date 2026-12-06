@@ -253,4 +253,14 @@ mod tests {
         let out = render_braille(&frame, false);
         assert_eq!(out, "\u{2801}\n"); // dot 1 only
     }
+
+    #[test]
+    fn braille_color_uses_average_fg_and_reset() {
+        // 2x4 solid bright frame => one full braille cell colored by average RGB.
+        let frame = Frame::new(2, 4, [255, 100, 100].repeat(2 * 4));
+        let out = render_braille(&frame, true);
+        assert!(out.contains("\x1b[38;2;255;100;100m"));
+        assert!(out.contains('\u{28FF}'));
+        assert!(out.ends_with("\x1b[0m"));
+    }
 }
