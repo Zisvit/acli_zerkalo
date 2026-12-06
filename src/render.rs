@@ -119,10 +119,10 @@ mod tests {
 
     #[test]
     fn blocks_mono_uses_half_blocks() {
-        // top bright, bottom dark -> '▀'
-        let frame = Frame::new(1, 2, vec![255, 255, 255, 0, 0, 0]);
+        // top row bright, bottom row dark -> '▀' per column
+        let frame = Frame::new(2, 2, vec![255, 255, 255, 255, 255, 255, 0, 0, 0, 0, 0, 0]);
         let out = render_blocks(&frame, false);
-        assert_eq!(out, "▀\n");
+        assert_eq!(out, "▀▀\n");
     }
 
     #[test]
