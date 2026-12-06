@@ -76,6 +76,82 @@ pub fn render_blocks(frame: &Frame, color: bool) -> String {
     out
 }
 
+const BRAILLE_BASE: u32 = 0x2800;
+const BRAILLE_THRESHOLD: u8 = 128;
+
+/// Map (dx, dy) within a 2x4 braille cell to a bit index.
+fn braille_bit(dx: u32, dy: u32) -> u8 {
+    match (dx, dy) {
+        (0, 0) => 0,
+        (0, 1) => 1,
+        (0, 2) => 2,
+        (0, 3) => 6,
+        (1, 0) => 3,
+        (1, 1) => 4,
+        (1, 2) => 5,
+        (1, 3) => 7,
+        _ => 0,
+    }
+}
+
+/// Render using braille characters.
+/// `frame` must be sized to (cols*2, rows*4) pixels.
+pub fn render_braille(frame: &Frame, color: bool) -> String {
+    let cols = frame.width / 2;
+    let rows = frame.height / 4;
+    let mut out = String::with_capacity((cols * rows * 20) as usize);
+    for row in 0..rows {
+        for col in 0..cols {
+            let mut bits: u8 = 0;
+            let mut r_sum: u32 = 0;
+            let mut g_sum: u32 = 0;
+            let mut b_sum: u32 = 0;
+            let mut count: u32 = 0;
+            for dy in 0..4 {
+                for dx in 0..2 {
+                    let x = col * 2 + dx;
+                    let y = row * 4 + dy;
+                    if x >= frame.width || y >= frame.height {
+                        continue;
+                    }
+                    let (r, g, b) = frame.get_pixel(x, y);
+                    r_sum += r as u32;
+                    g_sum += g as u32;
+                    b_sum += b as u32;
+                    count += 1;
+                    if luma(r, g, b) >= BRAILLE_THRESHOLD {
+                        bits |= 1 << braille_bit(dx, dy);
+                    }
+                }
+            }
+            let ch = char::from_u32(BRAILLE_BASE + bits as u32).unwrap_or(' ');
+            if color {
+                let (r, g, b) = if count > 0 {
+                    (
+                        (r_sum / count) as u8,
+                        (g_sum / count) as u8,
+                        (b_sum / count) as u8,
+                    )
+                } else {
+                    (255, 255, 255)
+                };
+                out.push_str(&format!("\x1b[38;2;{r};{g};{b}m{ch}"));
+            } else {
+                out.push(ch);
+            }
+        }
+        if color {
+            out.push_str("\x1b[0m\n");
+        } else {
+            out.push('\n');
+        }
+    }
+    if color {
+        out.push_str("\x1b[0m");
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -142,5 +218,39 @@ mod tests {
         let frame = Frame::new(1, 3, vec![255, 255, 255, 0, 0, 0, 255, 255, 255]);
         let out = render_blocks(&frame, false);
         assert_eq!(out, "▀\n▀\n");
+    }
+
+    #[test]
+    fn braille_bit_mapping() {
+        assert_eq!(braille_bit(0, 0), 0);
+        assert_eq!(braille_bit(0, 3), 6);
+        assert_eq!(braille_bit(1, 0), 3);
+        assert_eq!(braille_bit(1, 3), 7);
+    }
+
+    #[test]
+    fn braille_blank_for_black() {
+        let frame = Frame::new(2, 4, vec![0; 2 * 4 * 3]);
+        let out = render_braille(&frame, false);
+        assert_eq!(out, "\u{2800}\n");
+    }
+
+    #[test]
+    fn braille_full_for_white() {
+        let frame = Frame::new(2, 4, vec![255; 2 * 4 * 3]);
+        let out = render_braille(&frame, false);
+        assert_eq!(out, "\u{28FF}\n");
+    }
+
+    #[test]
+    fn braille_single_dot_top_left() {
+        let mut rgb = vec![0u8; 2 * 4 * 3];
+        // (0,0) white
+        rgb[0] = 255;
+        rgb[1] = 255;
+        rgb[2] = 255;
+        let frame = Frame::new(2, 4, rgb);
+        let out = render_braille(&frame, false);
+        assert_eq!(out, "\u{2801}\n"); // dot 1 only
     }
 }
