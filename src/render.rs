@@ -1,10 +1,19 @@
+use std::fmt::Write as _;
+
 use crate::frame::{luma, Frame};
 
 const ASCII_RAMP: &[u8] = b" .:-=+*#%@";
 
 pub fn render_ascii(frame: &Frame, color: bool) -> String {
-    // frame is already resized to target cols x rows
     let mut out = String::with_capacity((frame.width * frame.height * 20) as usize);
+    render_ascii_into(frame, color, &mut out);
+    out
+}
+
+pub fn render_ascii_into(frame: &Frame, color: bool, out: &mut String) {
+    // frame is already resized to target cols x rows
+    out.clear();
+    out.reserve((frame.width * frame.height * 20) as usize);
     for y in 0..frame.height {
         for x in 0..frame.width {
             let (r, g, b) = frame.get_pixel(x, y);
@@ -12,7 +21,7 @@ pub fn render_ascii(frame: &Frame, color: bool) -> String {
             let idx = (lum * (ASCII_RAMP.len() - 1)) / 255;
             let ch = ASCII_RAMP[idx] as char;
             if color {
-                out.push_str(&format!("\x1b[38;2;{r};{g};{b}m{ch}"));
+                let _ = write!(out, "\x1b[38;2;{r};{g};{b}m{ch}");
             } else {
                 out.push(ch);
             }
@@ -27,16 +36,22 @@ pub fn render_ascii(frame: &Frame, color: bool) -> String {
         // ensure reset at end
         out.push_str("\x1b[0m");
     }
-    out
 }
 
 /// Render using upper half-block '▀'.
 /// Frame is interpreted as (cols, rows*2) pixels: top pixel -> foreground, bottom -> background.
 /// Odd frame heights are accepted; a missing bottom pixel is treated as black.
 pub fn render_blocks(frame: &Frame, color: bool) -> String {
+    let mut out = String::with_capacity((frame.width * ((frame.height + 1) / 2) * 40) as usize);
+    render_blocks_into(frame, color, &mut out);
+    out
+}
+
+pub fn render_blocks_into(frame: &Frame, color: bool, out: &mut String) {
     let cols = frame.width;
     let rows = (frame.height + 1) / 2;
-    let mut out = String::with_capacity((cols * rows * 40) as usize);
+    out.clear();
+    out.reserve((cols * rows * 40) as usize);
     for row in 0..rows {
         let top_y = row * 2;
         let bot_y = top_y + 1;
@@ -48,9 +63,7 @@ pub fn render_blocks(frame: &Frame, color: bool) -> String {
                 (0, 0, 0)
             };
             if color {
-                out.push_str(&format!(
-                    "\x1b[38;2;{tr};{tg};{tb}m\x1b[48;2;{br};{bg};{bb}m▀"
-                ));
+                let _ = write!(out, "\x1b[38;2;{tr};{tg};{tb}m\x1b[48;2;{br};{bg};{bb}m▀");
             } else {
                 // monochrome: pick char by per-pixel luma threshold (>= 128)
                 let top_l = luma(tr, tg, tb);
@@ -73,7 +86,6 @@ pub fn render_blocks(frame: &Frame, color: bool) -> String {
     if color {
         out.push_str("\x1b[0m");
     }
-    out
 }
 
 const BRAILLE_BASE: u32 = 0x2800;
@@ -97,9 +109,16 @@ fn braille_bit(dx: u32, dy: u32) -> u8 {
 /// Render using braille characters.
 /// `frame` must be sized to (cols*2, rows*4) pixels.
 pub fn render_braille(frame: &Frame, color: bool) -> String {
+    let mut out = String::with_capacity(((frame.width / 2) * (frame.height / 4) * 20) as usize);
+    render_braille_into(frame, color, &mut out);
+    out
+}
+
+pub fn render_braille_into(frame: &Frame, color: bool, out: &mut String) {
     let cols = frame.width / 2;
     let rows = frame.height / 4;
-    let mut out = String::with_capacity((cols * rows * 20) as usize);
+    out.clear();
+    out.reserve((cols * rows * 20) as usize);
     for row in 0..rows {
         for col in 0..cols {
             let mut bits: u8 = 0;
@@ -135,7 +154,7 @@ pub fn render_braille(frame: &Frame, color: bool) -> String {
                 } else {
                     (255, 255, 255)
                 };
-                out.push_str(&format!("\x1b[38;2;{r};{g};{b}m{ch}"));
+                let _ = write!(out, "\x1b[38;2;{r};{g};{b}m{ch}");
             } else {
                 out.push(ch);
             }
@@ -149,7 +168,6 @@ pub fn render_braille(frame: &Frame, color: bool) -> String {
     if color {
         out.push_str("\x1b[0m");
     }
-    out
 }
 
 #[cfg(test)]

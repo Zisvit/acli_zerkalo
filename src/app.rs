@@ -150,17 +150,21 @@ fn render_frame(frame: &Frame, cols: u16, rows: u16, state: &AppState) -> String
     // reserve one row for status line
     let draw_rows = rows.saturating_sub(1).max(1);
 
+    // Cap render grid to keep FPS stable on very large terminals/zooms.
+    let max_cols = cols.min(220);
+    let max_rows = draw_rows.min(120);
+
     let (grid_w, grid_h, pixel_w, pixel_h) = match state.mode {
         RenderMode::Blocks => {
-            let (gw, gh) = fit_to_terminal(frame.width, frame.height, cols, draw_rows, 2.0);
+            let (gw, gh) = fit_to_terminal(frame.width, frame.height, max_cols, max_rows, 2.0);
             (gw, gh, gw, gh * 2)
         }
         RenderMode::Ascii => {
-            let (gw, gh) = fit_to_terminal(frame.width, frame.height, cols, draw_rows, 2.0);
+            let (gw, gh) = fit_to_terminal(frame.width, frame.height, max_cols, max_rows, 2.0);
             (gw, gh, gw, gh)
         }
         RenderMode::Braille => {
-            let (gw, gh) = fit_to_terminal(frame.width, frame.height, cols, draw_rows, 2.0);
+            let (gw, gh) = fit_to_terminal(frame.width, frame.height, max_cols, max_rows, 2.0);
             (gw, gh, gw * 2, gh * 4)
         }
     };
