@@ -20,8 +20,11 @@ pub fn yuyv_to_rgb(yuyv: &[u8], width: u32, height: u32) -> Result<Frame> {
             expected
         );
     }
-    let mut rgb = vec![0u8; (width as usize) * (height as usize) * 3];
     let pixels = (width as usize) * (height as usize);
+    if pixels % 2 != 0 {
+        bail!("YUYV422 requires an even pixel count, got {pixels}");
+    }
+    let mut rgb = vec![0u8; pixels * 3];
     let mut i = 0usize; // pixel index
     let mut j = 0usize; // yuyv index
     while i + 1 < pixels && j + 3 < yuyv.len() {
@@ -120,6 +123,9 @@ fn capture_loop(device: &str, shared: &Arc<Mutex<Option<Frame>>>) -> Result<()> 
         .context("failed to set camera format")?;
     let width = fmt.width;
     let height = fmt.height;
+    if width == 0 || height == 0 {
+        bail!("camera returned invalid frame size {width}x{height}");
+    }
     let actual = match fourcc_to_pixel_format(fmt.fourcc) {
         Some(p) => p,
         None => bail!("camera returned unsupported pixel format {}", fmt.fourcc),
