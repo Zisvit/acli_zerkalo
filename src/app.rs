@@ -160,8 +160,8 @@ fn render_frame_into(frame: &Frame, cols: u16, rows: u16, state: &AppState, out:
     let draw_rows = rows.saturating_sub(1).max(1);
 
     // Cap render grid to keep FPS stable on very large terminals/zooms.
-    let max_cols = cols.min(220);
-    let max_rows = draw_rows.min(120);
+    let max_cols = cols.min(300);
+    let max_rows = draw_rows.min(160);
 
     let (grid_w, grid_h, pixel_w, pixel_h) = match state.mode {
         RenderMode::Blocks => {
