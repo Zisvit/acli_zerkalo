@@ -1,17 +1,64 @@
-use std::fmt::Write as _;
-
 use crate::frame::{luma, Frame};
 
 const ASCII_RAMP: &[u8] = b" .:-=+*#%@";
 
-pub fn render_ascii(frame: &Frame, color: bool) -> String {
-    let mut out = String::with_capacity((frame.width * frame.height * 20) as usize);
-    render_ascii_into(frame, color, &mut out);
-    out
+#[inline(always)]
+fn push_u8(buf: &mut Vec<u8>, n: u8) {
+    if n >= 100 {
+        buf.push(b'0' + (n / 100));
+        let rem = n % 100;
+        buf.push(b'0' + (rem / 10));
+        buf.push(b'0' + (rem % 10));
+    } else if n >= 10 {
+        buf.push(b'0' + (n / 10));
+        buf.push(b'0' + (n % 10));
+    } else {
+        buf.push(b'0' + n);
+    }
 }
 
-pub fn render_ascii_into(frame: &Frame, color: bool, out: &mut String) {
-    // frame is already resized to target cols x rows
+#[inline(always)]
+fn push_fg(buf: &mut Vec<u8>, r: u8, g: u8, b: u8) {
+    buf.extend_from_slice(b"\x1b[38;2;");
+    push_u8(buf, r);
+    buf.push(b';');
+    push_u8(buf, g);
+    buf.push(b';');
+    push_u8(buf, b);
+    buf.push(b'm');
+}
+
+#[inline(always)]
+fn push_fg_bg(buf: &mut Vec<u8>, tr: u8, tg: u8, tb: u8, br: u8, bg: u8, bb: u8) {
+    buf.extend_from_slice(b"\x1b[38;2;");
+    push_u8(buf, tr);
+    buf.push(b';');
+    push_u8(buf, tg);
+    buf.push(b';');
+    push_u8(buf, tb);
+    buf.extend_from_slice(b"m\x1b[48;2;");
+    push_u8(buf, br);
+    buf.push(b';');
+    push_u8(buf, bg);
+    buf.push(b';');
+    push_u8(buf, bb);
+    buf.extend_from_slice(b"m");
+}
+
+#[inline(always)]
+fn push_utf8(buf: &mut Vec<u8>, ch: char) {
+    let mut tmp = [0u8; 4];
+    buf.extend_from_slice(ch.encode_utf8(&mut tmp).as_bytes());
+}
+
+#[allow(dead_code)]
+pub fn render_ascii(frame: &Frame, color: bool) -> String {
+    let mut out = Vec::with_capacity((frame.width * frame.height * 20) as usize);
+    render_ascii_into(frame, color, &mut out);
+    String::from_utf8(out).expect("renderer output should be valid UTF-8")
+}
+
+pub fn render_ascii_into(frame: &Frame, color: bool, out: &mut Vec<u8>) {
     out.clear();
     out.reserve((frame.width * frame.height * 20) as usize);
     for y in 0..frame.height {
@@ -19,35 +66,36 @@ pub fn render_ascii_into(frame: &Frame, color: bool, out: &mut String) {
             let (r, g, b) = frame.get_pixel(x, y);
             let lum = luma(r, g, b) as usize;
             let idx = (lum * (ASCII_RAMP.len() - 1)) / 255;
-            let ch = ASCII_RAMP[idx] as char;
+            let ch = ASCII_RAMP[idx];
             if color {
-                let _ = write!(out, "\x1b[38;2;{r};{g};{b}m{ch}");
+                push_fg(out, r, g, b);
+                out.push(ch);
             } else {
                 out.push(ch);
             }
         }
         if color {
-            out.push_str("\x1b[0m\x1b[K\r\n");
+            out.extend_from_slice(b"\x1b[0m\x1b[K\r\n");
         } else {
-            out.push_str("\x1b[K\r\n");
+            out.extend_from_slice(b"\x1b[K\r\n");
         }
     }
     if color {
-        // ensure reset at end
-        out.push_str("\x1b[0m");
+        out.extend_from_slice(b"\x1b[0m");
     }
 }
 
 /// Render using upper half-block '▀'.
 /// Frame is interpreted as (cols, rows*2) pixels: top pixel -> foreground, bottom -> background.
 /// Odd frame heights are accepted; a missing bottom pixel is treated as black.
+#[allow(dead_code)]
 pub fn render_blocks(frame: &Frame, color: bool) -> String {
-    let mut out = String::with_capacity((frame.width * ((frame.height + 1) / 2) * 40) as usize);
+    let mut out = Vec::with_capacity((frame.width * ((frame.height + 1) / 2) * 40) as usize);
     render_blocks_into(frame, color, &mut out);
-    out
+    String::from_utf8(out).expect("renderer output should be valid UTF-8")
 }
 
-pub fn render_blocks_into(frame: &Frame, color: bool, out: &mut String) {
+pub fn render_blocks_into(frame: &Frame, color: bool, out: &mut Vec<u8>) {
     let cols = frame.width;
     let rows = (frame.height + 1) / 2;
     out.clear();
@@ -63,28 +111,29 @@ pub fn render_blocks_into(frame: &Frame, color: bool, out: &mut String) {
                 (0, 0, 0)
             };
             if color {
-                let _ = write!(out, "\x1b[38;2;{tr};{tg};{tb}m\x1b[48;2;{br};{bg};{bb}m▀");
+                push_fg_bg(out, tr, tg, tb, br, bg, bb);
+                // '▀' UTF-8: E2 96 80
+                out.extend_from_slice("▀".as_bytes());
             } else {
-                // monochrome: pick char by per-pixel luma threshold (>= 128)
                 let top_l = luma(tr, tg, tb);
                 let bot_l = luma(br, bg, bb);
                 let ch = match (top_l >= 128, bot_l >= 128) {
-                    (true, true) => '█',
-                    (true, false) => '▀',
-                    (false, true) => '▄',
-                    (false, false) => ' ',
+                    (true, true) => "█",
+                    (true, false) => "▀",
+                    (false, true) => "▄",
+                    (false, false) => " ",
                 };
-                out.push(ch);
+                out.extend_from_slice(ch.as_bytes());
             }
         }
         if color {
-            out.push_str("\x1b[0m\x1b[K\r\n");
+            out.extend_from_slice(b"\x1b[0m\x1b[K\r\n");
         } else {
-            out.push_str("\x1b[K\r\n");
+            out.extend_from_slice(b"\x1b[K\r\n");
         }
     }
     if color {
-        out.push_str("\x1b[0m");
+        out.extend_from_slice(b"\x1b[0m");
     }
 }
 
@@ -108,13 +157,14 @@ fn braille_bit(dx: u32, dy: u32) -> u8 {
 
 /// Render using braille characters.
 /// `frame` must be sized to (cols*2, rows*4) pixels.
+#[allow(dead_code)]
 pub fn render_braille(frame: &Frame, color: bool) -> String {
-    let mut out = String::with_capacity(((frame.width / 2) * (frame.height / 4) * 20) as usize);
+    let mut out = Vec::with_capacity(((frame.width / 2) * (frame.height / 4) * 20) as usize);
     render_braille_into(frame, color, &mut out);
-    out
+    String::from_utf8(out).expect("renderer output should be valid UTF-8")
 }
 
-pub fn render_braille_into(frame: &Frame, color: bool, out: &mut String) {
+pub fn render_braille_into(frame: &Frame, color: bool, out: &mut Vec<u8>) {
     let cols = frame.width / 2;
     let rows = frame.height / 4;
     out.clear();
@@ -154,22 +204,22 @@ pub fn render_braille_into(frame: &Frame, color: bool, out: &mut String) {
                 } else {
                     (255, 255, 255)
                 };
-                let _ = write!(out, "\x1b[38;2;{r};{g};{b}m{ch}");
+                push_fg(out, r, g, b);
+                push_utf8(out, ch);
             } else {
-                out.push(ch);
+                push_utf8(out, ch);
             }
         }
         if color {
-            out.push_str("\x1b[0m\x1b[K\r\n");
+            out.extend_from_slice(b"\x1b[0m\x1b[K\r\n");
         } else {
-            out.push_str("\x1b[K\r\n");
+            out.extend_from_slice(b"\x1b[K\r\n");
         }
     }
     if color {
-        out.push_str("\x1b[0m");
+        out.extend_from_slice(b"\x1b[0m");
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;

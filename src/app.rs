@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use crate::capture::spawn_capture_thread;
 use crate::config::{Config, RenderMode};
 use crate::frame::{fit_to_terminal, flip_horizontal, resize_nearest, Frame};
-use crate::render::{render_ascii, render_blocks, render_braille};
+use crate::render::{render_ascii_into, render_blocks_into, render_braille_into};
 
 struct TerminalGuard;
 
@@ -70,6 +70,8 @@ pub fn run(cfg: Config) -> Result<()> {
     let mut state = AppState::from_config(&cfg);
     let mut out = stdout();
     let mut last_draw = Instant::now() - Duration::from_secs(1);
+    let mut buf: Vec<u8> = Vec::with_capacity(256 * 1024);
+    let mut render_buf: Vec<u8> = Vec::with_capacity(256 * 1024);
 
     while state.running {
         if let Some(msg) = take_error(&err_slot) {
@@ -95,12 +97,12 @@ pub fn run(cfg: Config) -> Result<()> {
                 slot.clone()
             };
             let (cols, rows) = terminal::size().context("failed to read terminal size")?;
-            let mut buf: Vec<u8> = Vec::with_capacity((cols as usize) * (rows as usize) * 20);
+            buf.clear();
             // move cursor home
             buf.extend_from_slice(b"\x1b[H");
             if let Some(frame) = frame {
-                let rendered = render_frame(&frame, cols, rows, &state);
-                buf.extend_from_slice(rendered.as_bytes());
+                render_frame_into(&frame, cols, rows, &state, &mut render_buf);
+                buf.extend_from_slice(&render_buf);
                 buf.extend_from_slice(b"\x1b[J");
             } else {
                 let msg = format!(
@@ -144,7 +146,14 @@ fn handle_key(key: KeyEvent, state: &mut AppState) {
     }
 }
 
+#[allow(dead_code)]
 fn render_frame(frame: &Frame, cols: u16, rows: u16, state: &AppState) -> String {
+    let mut out = Vec::new();
+    render_frame_into(frame, cols, rows, state, &mut out);
+    String::from_utf8(out).expect("frame output should be valid UTF-8")
+}
+
+fn render_frame_into(frame: &Frame, cols: u16, rows: u16, state: &AppState, out: &mut Vec<u8>) {
     let cols = cols.max(2) as u32;
     let rows = rows.max(2) as u32;
     // reserve one row for status line
@@ -174,11 +183,11 @@ fn render_frame(frame: &Frame, cols: u16, rows: u16, state: &AppState) -> String
         resized = flip_horizontal(&resized);
     }
 
-    let mut out = match state.mode {
-        RenderMode::Blocks => render_blocks(&resized, state.color),
-        RenderMode::Ascii => render_ascii(&resized, state.color),
-        RenderMode::Braille => render_braille(&resized, state.color),
-    };
+    match state.mode {
+        RenderMode::Blocks => render_blocks_into(&resized, state.color, out),
+        RenderMode::Ascii => render_ascii_into(&resized, state.color, out),
+        RenderMode::Braille => render_braille_into(&resized, state.color, out),
+    }
 
     // status line (no leading \r\n: renderers already end with a newline/reset)
     let status = format!(
@@ -190,8 +199,7 @@ fn render_frame(frame: &Frame, cols: u16, rows: u16, state: &AppState) -> String
         if state.mirror { "on" } else { "off" },
         state.fps,
     );
-    out.push_str(&status);
-    out
+    out.extend_from_slice(status.as_bytes());
 }
 
 #[cfg(test)]
