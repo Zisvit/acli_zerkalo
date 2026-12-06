@@ -1,0 +1,137 @@
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Frame {
+    pub width: u32,
+    pub height: u32,
+    pub rgb: Vec<u8>, // len = width * height * 3
+}
+
+impl Frame {
+    pub fn new(width: u32, height: u32, rgb: Vec<u8>) -> Self {
+        assert_eq!(rgb.len(), (width * height * 3) as usize);
+        Self { width, height, rgb }
+    }
+
+    pub fn get_pixel(&self, x: u32, y: u32) -> (u8, u8, u8) {
+        let idx = ((y * self.width + x) * 3) as usize;
+        (self.rgb[idx], self.rgb[idx + 1], self.rgb[idx + 2])
+    }
+}
+
+pub fn luma(r: u8, g: u8, b: u8) -> u8 {
+    // Rec. 601 approximation
+    ((77u16 * r as u16 + 150u16 * g as u16 + 29u16 * b as u16) >> 8) as u8
+}
+
+pub fn flip_horizontal(frame: &Frame) -> Frame {
+    let mut out = vec![0u8; frame.rgb.len()];
+    let w = frame.width as usize;
+    let h = frame.height as usize;
+    for y in 0..h {
+        for x in 0..w {
+            let src = (y * w + x) * 3;
+            let dst = (y * w + (w - 1 - x)) * 3;
+            out[dst..dst + 3].copy_from_slice(&frame.rgb[src..src + 3]);
+        }
+    }
+    Frame::new(frame.width, frame.height, out)
+}
+
+/// Resize using nearest-neighbor to exact target size.
+pub fn resize_nearest(frame: &Frame, target_w: u32, target_h: u32) -> Frame {
+    assert!(target_w > 0 && target_h > 0);
+    let mut out = vec![0u8; (target_w * target_h * 3) as usize];
+    for ty in 0..target_h {
+        let sy = ((ty as u64 * frame.height as u64) / target_h as u64) as u32;
+        for tx in 0..target_w {
+            let sx = ((tx as u64 * frame.width as u64) / target_w as u64) as u32;
+            let src = ((sy * frame.width + sx) * 3) as usize;
+            let dst = ((ty * target_w + tx) * 3) as usize;
+            out[dst..dst + 3].copy_from_slice(&frame.rgb[src..src + 3]);
+        }
+    }
+    Frame::new(target_w, target_h, out)
+}
+
+/// Compute target grid size in terminal cells for the given mode.
+/// `cell_aspect` is how many vertical pixel units one cell represents:
+/// blocks mode uses 2 vertical pixels per cell (cell_aspect = 2.0),
+/// ascii uses 1 but characters are ~2x tall so we compensate with char_aspect.
+pub fn fit_to_terminal(
+    src_w: u32,
+    src_h: u32,
+    term_cols: u32,
+    term_rows: u32,
+    cell_aspect: f32,
+) -> (u32, u32) {
+    let term_cols = term_cols.max(1);
+    let term_rows = term_rows.max(1);
+    let src_w = src_w.max(1) as f32;
+    let src_h = src_h.max(1) as f32;
+    let max_w = term_cols as f32;
+    let max_h = term_rows as f32 * cell_aspect;
+    let scale = (max_w / src_w).min(max_h / src_h).max(0.01);
+    let out_w = ((src_w * scale).round() as u32).clamp(1, term_cols);
+    let out_h_cells = ((src_h * scale / cell_aspect).round() as u32).clamp(1, term_rows);
+    (out_w.max(1), out_h_cells.max(1))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn frame_2x2() -> Frame {
+        // (0,0)=red (1,0)=green (0,1)=blue (1,1)=white
+        Frame::new(2, 2, vec![255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255])
+    }
+
+    #[test]
+    fn luma_basic() {
+        assert_eq!(luma(0, 0, 0), 0);
+        assert_eq!(luma(255, 255, 255), 255);
+        assert!(luma(255, 0, 0) < luma(0, 255, 0));
+    }
+
+    #[test]
+    fn flip_horizontal_swaps_columns() {
+        let f = frame_2x2();
+        let flipped = flip_horizontal(&f);
+        assert_eq!(flipped.get_pixel(0, 0), (0, 255, 0));
+        assert_eq!(flipped.get_pixel(1, 0), (255, 0, 0));
+        assert_eq!(flipped.get_pixel(0, 1), (255, 255, 255));
+        assert_eq!(flipped.get_pixel(1, 1), (0, 0, 255));
+    }
+
+    #[test]
+    fn resize_nearest_same_size() {
+        let f = frame_2x2();
+        let out = resize_nearest(&f, 2, 2);
+        assert_eq!(out, f);
+    }
+
+    #[test]
+    fn resize_nearest_scales_up() {
+        let f = Frame::new(1, 1, vec![10, 20, 30]);
+        let out = resize_nearest(&f, 3, 2);
+        assert_eq!(out.width, 3);
+        assert_eq!(out.height, 2);
+        assert!(out.rgb.chunks(3).all(|p| p == [10, 20, 30]));
+    }
+
+    #[test]
+    fn fit_to_terminal_preserves_aspect_for_blocks() {
+        // 100x100 source, 80 cols x 40 rows terminal, blocks use 2 vertical pixels per cell
+        let (w, h) = fit_to_terminal(100, 100, 80, 40, 2.0);
+        assert!(w <= 80);
+        assert!(h <= 40);
+        // aspect: w / (h*2) should be close to 1.0
+        let ratio = w as f32 / (h as f32 * 2.0);
+        assert!((ratio - 1.0).abs() < 0.15, "ratio {ratio}");
+    }
+
+    #[test]
+    fn fit_to_terminal_small_terminal() {
+        let (w, h) = fit_to_terminal(640, 480, 10, 5, 2.0);
+        assert!((1..=10).contains(&w));
+        assert!((1..=5).contains(&h));
+    }
+}

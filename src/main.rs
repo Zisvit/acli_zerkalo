@@ -1,4 +1,6 @@
 mod config;
+#[allow(dead_code)]
+mod frame;
 
 use anyhow::Result;
 use config::Config;
