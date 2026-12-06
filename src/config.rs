@@ -64,6 +64,9 @@ pub struct Config {
     pub mode: RenderMode,
     pub color: bool,
     pub mirror: bool,
+    pub width: u32,
+    pub height: u32,
+    pub list_devices: bool,
 }
 
 impl Default for Config {
@@ -74,6 +77,9 @@ impl Default for Config {
             mode: RenderMode::Blocks,
             color: true,
             mirror: true,
+            width: 1280,
+            height: 720,
+            list_devices: false,
         }
     }
 }
@@ -126,6 +132,15 @@ impl Config {
                 }
                 "--no-color" => cfg.color = false,
                 "--no-mirror" => cfg.mirror = false,
+                "--list-devices" => cfg.list_devices = true,
+                "--size" => {
+                    let value = it
+                        .next()
+                        .ok_or_else(|| anyhow::anyhow!("--size requires a value like 1280x720"))?;
+                    let (w, h) = parse_size(value.as_ref())?;
+                    cfg.width = w;
+                    cfg.height = h;
+                }
                 other => bail!("unknown argument: {other}"),
             }
         }
@@ -133,22 +148,43 @@ impl Config {
     }
 }
 
+fn parse_size(s: &str) -> Result<(u32, u32)> {
+    let lower = s.to_lowercase();
+    let (w, h) = lower
+        .split_once('x')
+        .ok_or_else(|| anyhow::anyhow!("--size must be WxH, e.g. 1280x720"))?;
+    let w: u32 = w
+        .parse()
+        .map_err(|_| anyhow::anyhow!("--size width must be a number"))?;
+    let h: u32 = h
+        .parse()
+        .map_err(|_| anyhow::anyhow!("--size height must be a number"))?;
+    if w == 0 || h == 0 || w > 7680 || h > 4320 {
+        bail!("--size must be within 1x1..7680x4320");
+    }
+    Ok((w, h))
+}
+
 pub fn print_help() {
     println!("acli-zerkalo - terminal camera mirror (ASCII/blocks/braille/shade/edge)");
     println!();
     println!("USAGE:");
-    println!("  acli-zerkalo [--device /dev/video0] [--fps 30] [--mode blocks|ascii|braille|shade|edge|dither|quadrant] [--no-color] [--no-mirror]");
+    println!("  acli-zerkalo [--device /dev/video0] [--size 1280x720] [--fps 30] [--mode blocks|ascii|braille|shade|edge|dither|quadrant] [--no-color] [--no-mirror]");
     println!();
     println!("OPTIONS:");
-    println!("  --device <path>   Camera device (default: /dev/video0)");
-    println!("  --fps <n>         FPS cap, 1..60 (default: 30)");
-    println!("  --mode <mode>     blocks | ascii | braille | shade | edge (default: blocks)");
-    println!("  --no-color        Disable truecolor output");
-    println!("  --no-mirror       Disable horizontal mirror");
-    println!("  -h, --help        Show this help");
-    println!("  -V, --version     Show version");
+    println!("  --device <path>     Camera device (default: /dev/video0)");
+    println!("  --size <WxH>        Requested camera size (default: 1280x720)");
+    println!("  --fps <n>           FPS cap, 1..60 (default: 30)");
+    println!(
+        "  --mode <mode>       blocks|ascii|braille|shade|edge|dither|quadrant (default: blocks)"
+    );
+    println!("  --list-devices      List /dev/video* devices and exit");
+    println!("  --no-color          Disable truecolor output");
+    println!("  --no-mirror         Disable horizontal mirror");
+    println!("  -h, --help          Show this help");
+    println!("  -V, --version       Show version");
     println!();
-    println!("KEYS: q/Esc quit | m mode | c color | f flip | +/- grain | 9/0 fps | h help");
+    println!("KEYS: q/Esc quit | m mode | c color | f flip | +/- grain | 9/0 fps | [ ] brightness | , . contrast | a auto-contrast | g/G gamma | s screenshot | p pause | d quality | r reset | h help");
 }
 
 #[cfg(test)]
@@ -200,6 +236,21 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.contains("unknown mode"));
+    }
+
+    #[test]
+    fn parse_size_option() {
+        let cfg = Config::parse(["acli-zerkalo", "--size", "640x480"]).unwrap();
+        assert_eq!(cfg.width, 640);
+        assert_eq!(cfg.height, 480);
+    }
+
+    #[test]
+    fn parse_rejects_bad_size() {
+        let err = Config::parse(["acli-zerkalo", "--size", "nope"])
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("WxH"));
     }
 
     #[test]

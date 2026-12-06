@@ -11,7 +11,10 @@ use std::time::{Duration, Instant};
 
 use crate::capture::spawn_capture_thread;
 use crate::config::{Config, RenderMode};
-use crate::frame::{adjust_brightness_contrast, fit_to_terminal, resize_nearest_into, Frame};
+use crate::frame::{
+    adjust_brightness_contrast, adjust_gamma, auto_contrast, fit_to_terminal, resize_nearest_into,
+    Frame,
+};
 use crate::render::{
     render_ascii_into, render_blocks_into, render_braille_into, render_dither_into,
     render_edge_into, render_quadrant_into, render_shade_into,
@@ -89,6 +92,9 @@ struct AppState {
     brightness: i16, // -100..100
     contrast: i16,   // 50..200 (percent)
     grain: u16,      // 50..300 (%), 100 = normal, higher = coarser
+    auto_contrast: bool,
+    gamma: f32, // 0.5..2.5, 1.0 = neutral
+    screenshot: bool,
 }
 
 impl AppState {
@@ -105,6 +111,9 @@ impl AppState {
             brightness: 0,
             contrast: 100,
             grain: 100,
+            auto_contrast: false,
+            gamma: 1.0,
+            screenshot: false,
         }
     }
 }
@@ -114,6 +123,8 @@ pub fn run(cfg: Config) -> Result<()> {
     let err_slot: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
     let _capture = spawn_capture_thread(
         cfg.device.clone(),
+        cfg.width,
+        cfg.height,
         Arc::clone(&shared),
         Arc::clone(&err_slot),
     );
@@ -178,6 +189,13 @@ pub fn run(cfg: Config) -> Result<()> {
                 continue;
             }
 
+            if state.screenshot {
+                state.screenshot = false;
+                if let Some(frame) = frame.as_ref() {
+                    let _ = save_screenshot(frame);
+                }
+            }
+
             if let Some(frame) = frame.as_ref() {
                 render_frame_into(
                     frame,
@@ -229,6 +247,19 @@ pub fn run(cfg: Config) -> Result<()> {
     }
 
     Ok(())
+}
+
+fn save_screenshot(frame: &Frame) -> std::io::Result<std::path::PathBuf> {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let path = std::path::PathBuf::from(format!("acli-zerkalo-{secs}.ppm"));
+    let mut out = Vec::with_capacity(16 + frame.rgb.len());
+    out.extend_from_slice(format!("P6\n{} {}\n255\n", frame.width, frame.height).as_bytes());
+    out.extend_from_slice(&frame.rgb);
+    std::fs::write(&path, out)?;
+    Ok(path)
 }
 
 fn take_error(err_slot: &Arc<Mutex<Option<String>>>) -> Option<String> {
@@ -321,17 +352,41 @@ fn handle_key(key: KeyEvent, state: &mut AppState) -> bool {
             state.contrast = next;
             changed
         }
+        KeyCode::Char('a') => {
+            state.auto_contrast = !state.auto_contrast;
+            true
+        }
+        KeyCode::Char('g') => {
+            let next = (state.gamma - 0.1).max(0.5);
+            let changed = (next - state.gamma).abs() > f32::EPSILON;
+            state.gamma = next;
+            changed
+        }
+        KeyCode::Char('G') => {
+            let next = (state.gamma + 0.1).min(2.5);
+            let changed = (next - state.gamma).abs() > f32::EPSILON;
+            state.gamma = next;
+            changed
+        }
+        KeyCode::Char('s') => {
+            state.screenshot = true;
+            false
+        }
         KeyCode::Char('r') => {
             let changed = state.brightness != 0
                 || state.contrast != 100
                 || state.quality != Quality::Full
                 || state.paused
-                || state.grain != 100;
+                || state.grain != 100
+                || state.auto_contrast
+                || (state.gamma - 1.0).abs() > f32::EPSILON;
             state.brightness = 0;
             state.contrast = 100;
             state.quality = Quality::Full;
             state.paused = false;
             state.grain = 100;
+            state.auto_contrast = false;
+            state.gamma = 1.0;
             changed
         }
         _ => false,
@@ -409,6 +464,10 @@ fn render_frame_into(
         std::mem::swap(sample_buf, resized_buf);
     }
     adjust_brightness_contrast(resized_buf, state.brightness, state.contrast);
+    if state.auto_contrast {
+        auto_contrast(resized_buf);
+    }
+    adjust_gamma(resized_buf, state.gamma);
 
     match state.mode {
         RenderMode::Blocks => render_blocks_into(resized_buf, state.color, out),
@@ -422,7 +481,7 @@ fn render_frame_into(
 
     let paused = if state.paused { " paused" } else { "" };
     let status = format!(
-        "\x1b[0m\x1b[2m[{}] {}x{} color:{} mirror:{} fps:{} grain:{}% q:{} bri:{} con:{}{}  (h help, q quit)\x1b[0m\x1b[K",
+        "\x1b[0m\x1b[2m[{}] {}x{} color:{} mirror:{} fps:{} grain:{}% q:{} bri:{} con:{} ac:{} g:{:.1}{}  (h help, q quit)\x1b[0m\x1b[K",
         state.mode.as_str(),
         grid_w,
         grid_h,
@@ -433,6 +492,8 @@ fn render_frame_into(
         state.quality.label(),
         state.brightness,
         state.contrast,
+        if state.auto_contrast { "on" } else { "off" },
+        state.gamma,
         paused,
     );
     out.extend_from_slice(status.as_bytes());

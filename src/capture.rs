@@ -106,18 +106,25 @@ fn decode_frame(
 /// Returns join handle (thread runs until process exit; on fatal error it stops updating).
 pub fn spawn_capture_thread(
     device: String,
+    width: u32,
+    height: u32,
     shared: Arc<Mutex<Option<Arc<Frame>>>>,
     err_slot: Arc<Mutex<Option<String>>>,
 ) -> thread::JoinHandle<()> {
     thread::spawn(move || {
-        if let Err(e) = capture_loop(&device, &shared) {
+        if let Err(e) = capture_loop(&device, width, height, &shared) {
             let mut slot = err_slot.lock().unwrap_or_else(|p| p.into_inner());
             *slot = Some(format!("{e:#}"));
         }
     })
 }
 
-fn capture_loop(device: &str, shared: &Arc<Mutex<Option<Arc<Frame>>>>) -> Result<()> {
+fn capture_loop(
+    device: &str,
+    req_width: u32,
+    req_height: u32,
+    shared: &Arc<Mutex<Option<Arc<Frame>>>>,
+) -> Result<()> {
     use v4l::buffer::Type;
     use v4l::io::mmap::Stream;
     use v4l::io::traits::CaptureStream;
@@ -134,8 +141,13 @@ fn capture_loop(device: &str, shared: &Arc<Mutex<Option<Arc<Frame>>>>) -> Result
     let chosen = choose_format(&formats)?;
 
     let mut fmt = dev.format().context("failed to read current format")?;
-    fmt.width = if fmt.width == 0 { 640 } else { fmt.width };
-    fmt.height = if fmt.height == 0 { 480 } else { fmt.height };
+    if req_width > 0 && req_height > 0 {
+        fmt.width = req_width;
+        fmt.height = req_height;
+    } else {
+        fmt.width = if fmt.width == 0 { 640 } else { fmt.width };
+        fmt.height = if fmt.height == 0 { 480 } else { fmt.height };
+    }
     fmt.fourcc = chosen_fourcc(chosen);
     let fmt = dev
         .set_format(&fmt)

@@ -38,6 +38,51 @@ pub fn adjust_brightness_contrast(frame: &mut Frame, brightness: i16, contrast_p
     }
 }
 
+/// Stretch luminance range to full 0..255 using per-channel min/max.
+pub fn auto_contrast(frame: &mut Frame) {
+    if frame.rgb.is_empty() {
+        return;
+    }
+    let mut lo = [255u8; 3];
+    let mut hi = [0u8; 3];
+    for px in frame.rgb.chunks_exact(3) {
+        for c in 0..3 {
+            lo[c] = lo[c].min(px[c]);
+            hi[c] = hi[c].max(px[c]);
+        }
+    }
+    let mut lut = [[0u8; 256]; 3];
+    for c in 0..3 {
+        let range = (hi[c] as i32 - lo[c] as i32).max(1);
+        for v in 0..256usize {
+            let scaled = ((v as i32 - lo[c] as i32) * 255) / range;
+            lut[c][v] = scaled.clamp(0, 255) as u8;
+        }
+    }
+    for px in frame.rgb.chunks_exact_mut(3) {
+        for c in 0..3 {
+            px[c] = lut[c][px[c] as usize];
+        }
+    }
+}
+
+/// Apply gamma correction. gamma < 1 brightens, > 1 darkens.
+pub fn adjust_gamma(frame: &mut Frame, gamma: f32) {
+    if (gamma - 1.0).abs() < 0.001 {
+        return;
+    }
+    let g = gamma.clamp(0.1, 5.0);
+    let mut lut = [0u8; 256];
+    for (v, out) in lut.iter_mut().enumerate() {
+        *out = (255.0 * (v as f32 / 255.0).powf(g))
+            .round()
+            .clamp(0.0, 255.0) as u8;
+    }
+    for ch in frame.rgb.iter_mut() {
+        *ch = lut[*ch as usize];
+    }
+}
+
 #[allow(dead_code)]
 pub fn flip_horizontal(frame: &Frame) -> Frame {
     let mut out = vec![0u8; frame.rgb.len()];
@@ -220,6 +265,21 @@ mod tests {
         let (w, h) = fit_to_terminal(640, 480, 10, 5, 2.0);
         assert!((1..=10).contains(&w));
         assert!((1..=5).contains(&h));
+    }
+
+    #[test]
+    fn auto_contrast_stretches_range() {
+        let mut f = Frame::new(2, 1, vec![50, 50, 50, 150, 150, 150]);
+        auto_contrast(&mut f);
+        assert_eq!(f.rgb[0], 0);
+        assert_eq!(f.rgb[3], 255);
+    }
+
+    #[test]
+    fn adjust_gamma_brightens_with_low_gamma() {
+        let mut f = Frame::new(1, 1, vec![128, 128, 128]);
+        adjust_gamma(&mut f, 0.5);
+        assert!(f.rgb[0] > 128);
     }
 
     #[test]

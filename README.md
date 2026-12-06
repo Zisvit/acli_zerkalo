@@ -17,7 +17,7 @@ cargo run --release -- --device /dev/video0
 Options:
 
 ```bash
-acli-zerkalo [--device /dev/video0] [--fps 30] [--mode blocks|ascii|braille] [--no-color] [--no-mirror]
+acli-zerkalo [--device /dev/video0] [--size 1280x720] [--fps 30] [--mode blocks|ascii|braille|shade|edge|dither|quadrant] [--list-devices] [--no-color] [--no-mirror]
 ```
 
 ## Controls
@@ -32,7 +32,10 @@ acli-zerkalo [--device /dev/video0] [--fps 30] [--mode blocks|ascii|braille] [--
 - `d` — quality/detail preset (`full/high/balanced/fast`)
 - `[` / `]` — brightness down/up
 - `,` / `.` — contrast down/up
-- `r` — reset tuning (grain/quality/brightness/contrast/pause)
+- `a` — toggle auto-contrast
+- `g` / `G` — gamma down/up
+- `s` — save a PPM screenshot to the current directory
+- `r` — reset tuning (grain/quality/brightness/contrast/pause/auto-contrast/gamma)
 - `h` — show/hide in-app help
 
 ## Test
