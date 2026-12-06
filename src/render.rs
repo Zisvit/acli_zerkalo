@@ -61,7 +61,8 @@ pub fn render_ascii(frame: &Frame, color: bool) -> String {
 
 pub fn render_ascii_into(frame: &Frame, color: bool, out: &mut Vec<u8>) {
     out.clear();
-    out.reserve((frame.width * frame.height * 20) as usize);
+    out.reserve((frame.width * frame.height * 8) as usize);
+    let mut last_rgb: u32 = u32::MAX;
     for y in 0..frame.height {
         for x in 0..frame.width {
             let (r, g, b) = frame.get_pixel(x, y);
@@ -69,14 +70,17 @@ pub fn render_ascii_into(frame: &Frame, color: bool, out: &mut Vec<u8>) {
             let idx = (lum * (ASCII_RAMP.len() - 1)) / 255;
             let ch = ASCII_RAMP[idx];
             if color {
-                push_fg(out, r, g, b);
-                out.push(ch);
-            } else {
-                out.push(ch);
+                let rgb = ((r as u32) << 16) | ((g as u32) << 8) | b as u32;
+                if rgb != last_rgb {
+                    push_fg(out, r, g, b);
+                    last_rgb = rgb;
+                }
             }
+            out.push(ch);
         }
         if color {
             out.extend_from_slice(b"\x1b[0m\x1b[K\r\n");
+            last_rgb = u32::MAX;
         } else {
             out.extend_from_slice(b"\x1b[K\r\n");
         }
@@ -231,19 +235,25 @@ pub fn render_shade(frame: &Frame, color: bool) -> String {
 pub fn render_shade_into(frame: &Frame, color: bool, out: &mut Vec<u8>) {
     const SHADES: [char; 5] = [' ', '░', '▒', '▓', '█'];
     out.clear();
-    out.reserve(frame.width as usize * frame.height as usize * 16);
+    out.reserve(frame.width as usize * frame.height as usize * 8);
+    let mut last_rgb: u32 = u32::MAX;
     for y in 0..frame.height {
         for x in 0..frame.width {
             let (r, g, b) = frame.get_pixel(x, y);
             let l = luma(r, g, b) as usize;
             let ch = SHADES[(l * 4) / 255];
             if color {
-                push_fg(out, r, g, b);
+                let rgb = ((r as u32) << 16) | ((g as u32) << 8) | b as u32;
+                if rgb != last_rgb {
+                    push_fg(out, r, g, b);
+                    last_rgb = rgb;
+                }
             }
             push_utf8(out, ch);
         }
         if color {
             out.extend_from_slice(b"\x1b[0m\x1b[K\r\n");
+            last_rgb = u32::MAX;
         } else {
             out.extend_from_slice(b"\x1b[K\r\n");
         }
@@ -269,7 +279,8 @@ pub fn render_edge(frame: &Frame, color: bool) -> String {
 
 pub fn render_edge_into(frame: &Frame, color: bool, out: &mut Vec<u8>) {
     out.clear();
-    out.reserve(frame.width as usize * frame.height as usize * 16);
+    out.reserve(frame.width as usize * frame.height as usize * 8);
+    let mut last_rgb: u32 = u32::MAX;
     for y in 0..frame.height as i32 {
         for x in 0..frame.width as i32 {
             let p00 = luma_at(frame, x - 1, y - 1);
@@ -289,13 +300,18 @@ pub fn render_edge_into(frame: &Frame, color: bool, out: &mut Vec<u8>) {
                 let er = ((r as u16 * mag as u16) / 255) as u8;
                 let eg = ((g as u16 * mag as u16) / 255) as u8;
                 let eb = ((b as u16 * mag as u16) / 255) as u8;
-                push_fg(out, er, eg, eb);
+                let rgb = ((er as u32) << 16) | ((eg as u32) << 8) | eb as u32;
+                if rgb != last_rgb {
+                    push_fg(out, er, eg, eb);
+                    last_rgb = rgb;
+                }
             }
             let idx = ((mag as usize) * (ASCII_RAMP.len() - 1)) / 255;
             out.push(ASCII_RAMP[idx]);
         }
         if color {
             out.extend_from_slice(b"\x1b[0m\x1b[K\r\n");
+            last_rgb = u32::MAX;
         } else {
             out.extend_from_slice(b"\x1b[K\r\n");
         }
@@ -309,7 +325,7 @@ pub fn render_dither_into(frame: &Frame, color: bool, out: &mut Vec<u8>) {
     out.clear();
     let w = frame.width as usize;
     let h = frame.height as usize;
-    out.reserve(w * h * 16);
+    out.reserve(w * h * 8);
     // luminance buffer for Floyd-Steinberg error diffusion
     let mut lum = vec![0i16; w * h];
     for y in 0..h {
@@ -319,6 +335,7 @@ pub fn render_dither_into(frame: &Frame, color: bool, out: &mut Vec<u8>) {
         }
     }
     let levels = (ASCII_RAMP.len() - 1) as i16;
+    let mut last_rgb: u32 = u32::MAX;
     for y in 0..h {
         for x in 0..w {
             let idx_l = y * w + x;
@@ -345,12 +362,17 @@ pub fn render_dither_into(frame: &Frame, color: bool, out: &mut Vec<u8>) {
             let ch = ASCII_RAMP[level.clamp(0, levels) as usize];
             if color {
                 let (r, g, b) = frame.get_pixel(x as u32, y as u32);
-                push_fg(out, r, g, b);
+                let rgb = ((r as u32) << 16) | ((g as u32) << 8) | b as u32;
+                if rgb != last_rgb {
+                    push_fg(out, r, g, b);
+                    last_rgb = rgb;
+                }
             }
             out.push(ch);
         }
         if color {
             out.extend_from_slice(b"\x1b[0m\x1b[K\r\n");
+            last_rgb = u32::MAX;
         } else {
             out.extend_from_slice(b"\x1b[K\r\n");
         }
