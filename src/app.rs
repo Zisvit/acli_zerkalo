@@ -125,6 +125,7 @@ pub fn run(cfg: Config) -> Result<()> {
     let mut buf: Vec<u8> = Vec::with_capacity(256 * 1024);
     let mut render_buf: Vec<u8> = Vec::with_capacity(256 * 1024);
     let mut prev_render_buf: Vec<u8> = Vec::new();
+    let mut sample_buf: Frame = Frame::new(1, 1, vec![0, 0, 0]);
     let mut resized_buf: Frame = Frame::new(1, 1, vec![0, 0, 0]);
     let mut dirty = true;
     let mut last_frame_ptr: usize = 0;
@@ -178,7 +179,15 @@ pub fn run(cfg: Config) -> Result<()> {
             }
 
             if let Some(frame) = frame.as_ref() {
-                render_frame_into(frame, cols, rows, &state, &mut resized_buf, &mut render_buf);
+                render_frame_into(
+                    frame,
+                    cols,
+                    rows,
+                    &state,
+                    &mut sample_buf,
+                    &mut resized_buf,
+                    &mut render_buf,
+                );
                 if dirty || size_changed || frame_changed || render_buf != prev_render_buf {
                     buf.clear();
                     buf.extend_from_slice(b"\x1b[?2026h\x1b[H");
@@ -328,8 +337,17 @@ fn handle_key(key: KeyEvent, state: &mut AppState) -> bool {
 #[allow(dead_code)]
 fn render_frame(frame: &Frame, cols: u16, rows: u16, state: &AppState) -> String {
     let mut out = Vec::new();
+    let mut sample_buf = Frame::new(1, 1, vec![0, 0, 0]);
     let mut resized_buf = Frame::new(1, 1, vec![0, 0, 0]);
-    render_frame_into(frame, cols, rows, state, &mut resized_buf, &mut out);
+    render_frame_into(
+        frame,
+        cols,
+        rows,
+        state,
+        &mut sample_buf,
+        &mut resized_buf,
+        &mut out,
+    );
     String::from_utf8(out).expect("frame output should be valid UTF-8")
 }
 
@@ -338,6 +356,7 @@ fn render_frame_into(
     cols: u16,
     rows: u16,
     state: &AppState,
+    sample_buf: &mut Frame,
     resized_buf: &mut Frame,
     out: &mut Vec<u8>,
 ) {
@@ -347,7 +366,7 @@ fn render_frame_into(
     let help_lines = if state.show_help { 2 } else { 0 };
     let draw_rows = rows.saturating_sub(1 + help_lines).max(1);
 
-    let (mut grid_w, mut grid_h, mut pixel_w, mut pixel_h) = match state.mode {
+    let (grid_w, grid_h, pixel_w, pixel_h) = match state.mode {
         RenderMode::Blocks => {
             let (gw, gh) = fit_to_terminal(frame.width, frame.height, cols, draw_rows, 2.0);
             (gw, gh, gw, gh * 2)
@@ -366,39 +385,25 @@ fn render_frame_into(
         }
     };
 
-    // Quality/grain scale adjusts render resolution independently.
-    // grain > 100 => coarser (fewer cells), grain < 100 => finer (more cells, capped by terminal).
-    let scale = state.quality.scale() * (100.0 / state.grain as f32);
-    if (scale - 1.0).abs() > 0.001 {
-        grid_w = ((grid_w as f32 * scale).round() as u32).clamp(1, cols);
-        grid_h = ((grid_h as f32 * scale).round() as u32).clamp(1, draw_rows);
-        match state.mode {
-            RenderMode::Blocks => {
-                pixel_w = grid_w;
-                pixel_h = (grid_h * 2).max(1);
-            }
-            RenderMode::Ascii | RenderMode::Shade | RenderMode::Edge | RenderMode::Dither => {
-                pixel_w = grid_w;
-                pixel_h = grid_h;
-            }
-            RenderMode::Braille => {
-                pixel_w = (grid_w * 2).max(1);
-                pixel_h = (grid_h * 4).max(1);
-            }
-            RenderMode::Quadrant => {
-                pixel_w = (grid_w * 2).max(1);
-                pixel_h = (grid_h * 2).max(1);
-            }
-        }
-    }
+    // Grain controls internal sampling resolution INSIDE a fixed-size frame.
+    // 100% = native resolution for current grid. Higher % = chunkier (fewer pixels).
+    // Lower % approaches native (capped at 1:1, cannot exceed terminal/cell resolution).
+    let res_scale = (state.quality.scale() * (100.0 / state.grain as f32)).clamp(0.05, 1.0);
+    let sample_w = ((pixel_w as f32 * res_scale).round() as u32).clamp(1, pixel_w.max(1));
+    let sample_h = ((pixel_h as f32 * res_scale).round() as u32).clamp(1, pixel_h.max(1));
 
-    resize_nearest_into(
-        frame,
-        pixel_w.max(1),
-        pixel_h.max(1),
-        state.mirror,
-        resized_buf,
-    );
+    resize_nearest_into(frame, sample_w, sample_h, state.mirror, sample_buf);
+    if sample_w != pixel_w.max(1) || sample_h != pixel_h.max(1) {
+        resize_nearest_into(
+            sample_buf,
+            pixel_w.max(1),
+            pixel_h.max(1),
+            false,
+            resized_buf,
+        );
+    } else {
+        std::mem::swap(sample_buf, resized_buf);
+    }
     adjust_brightness_contrast(resized_buf, state.brightness, state.contrast);
 
     match state.mode {
