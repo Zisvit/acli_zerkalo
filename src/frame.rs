@@ -22,6 +22,7 @@ pub fn luma(r: u8, g: u8, b: u8) -> u8 {
     ((77u16 * r as u16 + 150u16 * g as u16 + 29u16 * b as u16) >> 8) as u8
 }
 
+#[allow(dead_code)]
 pub fn flip_horizontal(frame: &Frame) -> Frame {
     let mut out = vec![0u8; frame.rgb.len()];
     let w = frame.width as usize;
@@ -37,20 +38,57 @@ pub fn flip_horizontal(frame: &Frame) -> Frame {
 }
 
 /// Resize using nearest-neighbor to exact target size.
+#[allow(dead_code)]
 pub fn resize_nearest(frame: &Frame, target_w: u32, target_h: u32) -> Frame {
+    let mut out = Frame::new(
+        target_w,
+        target_h,
+        vec![0u8; (target_w * target_h * 3) as usize],
+    );
+    resize_nearest_into(frame, target_w, target_h, false, &mut out);
+    out
+}
+
+/// Resize into an existing frame buffer, optionally mirroring horizontally.
+/// Reuses allocation when size matches.
+pub fn resize_nearest_into(
+    frame: &Frame,
+    target_w: u32,
+    target_h: u32,
+    mirror: bool,
+    out: &mut Frame,
+) {
     assert!(target_w > 0 && target_h > 0);
     assert!(frame.width > 0 && frame.height > 0);
-    let mut out = vec![0u8; (target_w * target_h * 3) as usize];
-    for ty in 0..target_h {
-        let sy = ((ty as u64 * frame.height as u64) / target_h as u64) as u32;
-        for tx in 0..target_w {
-            let sx = ((tx as u64 * frame.width as u64) / target_w as u64) as u32;
-            let src = ((sy * frame.width + sx) * 3) as usize;
-            let dst = ((ty * target_w + tx) * 3) as usize;
-            out[dst..dst + 3].copy_from_slice(&frame.rgb[src..src + 3]);
+    let needed = (target_w as usize) * (target_h as usize) * 3;
+    if out.rgb.len() != needed {
+        out.rgb.resize(needed, 0);
+    }
+    out.width = target_w;
+    out.height = target_h;
+    let sw = frame.width as u64;
+    let sh = frame.height as u64;
+    let tw = target_w as u64;
+    let th = target_h as u64;
+    let src_w = frame.width;
+    let src_stride = (frame.width * 3) as usize;
+    let dst_stride = (target_w * 3) as usize;
+    for ty in 0..target_h as u64 {
+        let sy = ((ty * sh) / th) as u32;
+        let src_row = &frame.rgb[(sy as usize) * src_stride..(sy as usize + 1) * src_stride];
+        let dst_row_start = (ty as usize) * dst_stride;
+        for tx in 0..target_w as u64 {
+            let mut sx = ((tx * sw) / tw) as u32;
+            if mirror {
+                sx = src_w - 1 - sx;
+            }
+            let si = (sx as usize) * 3;
+            let di = dst_row_start + (tx as usize) * 3;
+            out.rgb[di] = src_row[si];
+            out.rgb[di + 1] = src_row[si + 1];
+            out.rgb[di + 2] = src_row[si + 2];
         }
     }
-    Frame::new(target_w, target_h, out)
 }
 
 /// Compute target grid size in terminal cells for the given mode.

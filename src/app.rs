@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use crate::capture::spawn_capture_thread;
 use crate::config::{Config, RenderMode};
-use crate::frame::{fit_to_terminal, flip_horizontal, resize_nearest, Frame};
+use crate::frame::{fit_to_terminal, resize_nearest_into, Frame};
 use crate::render::{render_ascii_into, render_blocks_into, render_braille_into};
 
 struct TerminalGuard;
@@ -68,10 +68,11 @@ pub fn run(cfg: Config) -> Result<()> {
 
     let _guard = TerminalGuard::enter()?;
     let mut state = AppState::from_config(&cfg);
-    let mut out = stdout();
+    let mut out = std::io::BufWriter::new(stdout().lock());
     let mut last_draw = Instant::now() - Duration::from_secs(1);
     let mut buf: Vec<u8> = Vec::with_capacity(256 * 1024);
     let mut render_buf: Vec<u8> = Vec::with_capacity(256 * 1024);
+    let mut resized_buf: Frame = Frame::new(1, 1, vec![0, 0, 0]);
 
     while state.running {
         if let Some(msg) = take_error(&err_slot) {
@@ -98,10 +99,17 @@ pub fn run(cfg: Config) -> Result<()> {
             };
             let (cols, rows) = terminal::size().context("failed to read terminal size")?;
             buf.clear();
-            // move cursor home
-            buf.extend_from_slice(b"\x1b[H");
+            // synchronized output begin + cursor home
+            buf.extend_from_slice(b"\x1b[?2026h\x1b[H");
             if let Some(frame) = frame {
-                render_frame_into(&frame, cols, rows, &state, &mut render_buf);
+                render_frame_into(
+                    &frame,
+                    cols,
+                    rows,
+                    &state,
+                    &mut resized_buf,
+                    &mut render_buf,
+                );
                 buf.extend_from_slice(&render_buf);
                 buf.extend_from_slice(b"\x1b[J");
             } else {
@@ -112,6 +120,7 @@ pub fn run(cfg: Config) -> Result<()> {
                 buf.extend_from_slice(msg.as_bytes());
                 buf.extend_from_slice(b"\x1b[K\x1b[J");
             }
+            buf.extend_from_slice(b"\x1b[?2026l");
             out.write_all(&buf).context("failed to write frame")?;
             out.flush().context("failed to flush frame")?;
             last_draw = Instant::now();
@@ -149,11 +158,19 @@ fn handle_key(key: KeyEvent, state: &mut AppState) {
 #[allow(dead_code)]
 fn render_frame(frame: &Frame, cols: u16, rows: u16, state: &AppState) -> String {
     let mut out = Vec::new();
-    render_frame_into(frame, cols, rows, state, &mut out);
+    let mut resized_buf = Frame::new(1, 1, vec![0, 0, 0]);
+    render_frame_into(frame, cols, rows, state, &mut resized_buf, &mut out);
     String::from_utf8(out).expect("frame output should be valid UTF-8")
 }
 
-fn render_frame_into(frame: &Frame, cols: u16, rows: u16, state: &AppState, out: &mut Vec<u8>) {
+fn render_frame_into(
+    frame: &Frame,
+    cols: u16,
+    rows: u16,
+    state: &AppState,
+    resized_buf: &mut Frame,
+    out: &mut Vec<u8>,
+) {
     let cols = cols.max(2) as u32;
     let rows = rows.max(2) as u32;
     // reserve one row for status line
@@ -174,15 +191,18 @@ fn render_frame_into(frame: &Frame, cols: u16, rows: u16, state: &AppState, out:
         }
     };
 
-    let mut resized = resize_nearest(frame, pixel_w.max(1), pixel_h.max(1));
-    if state.mirror {
-        resized = flip_horizontal(&resized);
-    }
+    resize_nearest_into(
+        frame,
+        pixel_w.max(1),
+        pixel_h.max(1),
+        state.mirror,
+        resized_buf,
+    );
 
     match state.mode {
-        RenderMode::Blocks => render_blocks_into(&resized, state.color, out),
-        RenderMode::Ascii => render_ascii_into(&resized, state.color, out),
-        RenderMode::Braille => render_braille_into(&resized, state.color, out),
+        RenderMode::Blocks => render_blocks_into(resized_buf, state.color, out),
+        RenderMode::Ascii => render_ascii_into(resized_buf, state.color, out),
+        RenderMode::Braille => render_braille_into(resized_buf, state.color, out),
     }
 
     // status line (no leading \r\n: renderers already end with a newline/reset)
