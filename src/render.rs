@@ -1,6 +1,7 @@
 use crate::frame::{luma, Frame};
 
-const ASCII_RAMP: &[u8] = b" .:-=+*#%@";
+const ASCII_RAMP: &[u8] =
+    b" .'-:_,^=;><+!rc*/z?sLTv)J7(|Fi{C}fI31tlu[neoZ5Yxjya]2ESwqkP6h9d4VpOGbUAKXHm8RD#$Bg0MNWQ%&@";
 
 #[inline(always)]
 fn push_u8(buf: &mut Vec<u8>, n: u8) {
