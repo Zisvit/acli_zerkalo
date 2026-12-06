@@ -18,10 +18,9 @@ pub fn render_ascii(frame: &Frame, color: bool) -> String {
             }
         }
         if color {
-            out.push_str("\x1b[0m");
-        }
-        if y + 1 < frame.height {
-            out.push_str("\r\n");
+            out.push_str("\x1b[0m\n");
+        } else {
+            out.push('\n');
         }
     }
     if color {
@@ -37,22 +36,19 @@ mod tests {
 
     #[test]
     fn ascii_ramp_maps_dark_to_space_and_bright_to_at() {
-        let dark = Frame::new(1, 1, vec![0, 0, 0]);
-        let bright = Frame::new(1, 1, vec![255, 255, 255]);
-        let out_dark = render_ascii(&dark, false);
-        let out_bright = render_ascii(&bright, false);
-        assert_eq!(out_dark, " ");
-        assert_eq!(out_bright, "@");
+        let frame = Frame::new(2, 1, vec![0, 0, 0, 255, 255, 255]);
+        let out = render_ascii(&frame, false);
+        assert_eq!(out, " @\n");
     }
 
     #[test]
     fn ascii_render_preserves_dimensions_with_newlines() {
-        let frame = Frame::new(2, 2, vec![0, 0, 0, 255, 255, 255, 255, 0, 0, 0, 255, 0]);
+        let frame = Frame::new(3, 2, vec![0; 3 * 2 * 3]);
         let out = render_ascii(&frame, false);
         let lines: Vec<&str> = out.lines().collect();
         assert_eq!(lines.len(), 2);
-        assert_eq!(lines[0].chars().count(), 2);
-        assert_eq!(lines[1].chars().count(), 2);
+        assert_eq!(lines[0].chars().count(), 3);
+        assert_eq!(lines[1].chars().count(), 3);
     }
 
     #[test]
