@@ -1,0 +1,10 @@
+[package]
+name = "acli-zerkalo"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+anyhow = "1"
+crossterm = "0.28"
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+v4l = "0.14"
