@@ -5,6 +5,8 @@ pub enum RenderMode {
     Blocks,
     Ascii,
     Braille,
+    Shade,
+    Edge,
 }
 
 impl RenderMode {
@@ -13,7 +15,9 @@ impl RenderMode {
         match self {
             Self::Blocks => Self::Ascii,
             Self::Ascii => Self::Braille,
-            Self::Braille => Self::Blocks,
+            Self::Braille => Self::Shade,
+            Self::Shade => Self::Edge,
+            Self::Edge => Self::Blocks,
         }
     }
 
@@ -22,6 +26,8 @@ impl RenderMode {
             Self::Blocks => "blocks",
             Self::Ascii => "ascii",
             Self::Braille => "braille",
+            Self::Shade => "shade",
+            Self::Edge => "edge",
         }
     }
 }
@@ -34,7 +40,9 @@ impl std::str::FromStr for RenderMode {
             "blocks" | "block" => Ok(Self::Blocks),
             "ascii" => Ok(Self::Ascii),
             "braille" => Ok(Self::Braille),
-            _ => bail!("unknown mode '{s}' (expected: blocks|ascii|braille)"),
+            "shade" | "shades" => Ok(Self::Shade),
+            "edge" | "edges" => Ok(Self::Edge),
+            _ => bail!("unknown mode '{s}' (expected: blocks|ascii|braille|shade|edge)"),
         }
     }
 }
@@ -116,21 +124,21 @@ impl Config {
 }
 
 pub fn print_help() {
-    println!("acli-zerkalo - terminal camera mirror (ASCII/blocks/braille)");
+    println!("acli-zerkalo - terminal camera mirror (ASCII/blocks/braille/shade/edge)");
     println!();
     println!("USAGE:");
-    println!("  acli-zerkalo [--device /dev/video0] [--fps 30] [--mode blocks|ascii|braille] [--no-color] [--no-mirror]");
+    println!("  acli-zerkalo [--device /dev/video0] [--fps 30] [--mode blocks|ascii|braille|shade|edge] [--no-color] [--no-mirror]");
     println!();
     println!("OPTIONS:");
     println!("  --device <path>   Camera device (default: /dev/video0)");
     println!("  --fps <n>         FPS cap, 1..60 (default: 30)");
-    println!("  --mode <mode>     blocks | ascii | braille (default: blocks)");
+    println!("  --mode <mode>     blocks | ascii | braille | shade | edge (default: blocks)");
     println!("  --no-color        Disable truecolor output");
     println!("  --no-mirror       Disable horizontal mirror");
     println!("  -h, --help        Show this help");
     println!("  -V, --version     Show version");
     println!();
-    println!("KEYS: q/Esc quit | m mode | c color | f flip mirror | +/- fps");
+    println!("KEYS: q/Esc quit | m mode | c color | f flip | +/- grain | 9/0 fps | h help");
 }
 
 #[cfg(test)]
@@ -188,6 +196,8 @@ mod tests {
     fn mode_cycles() {
         assert_eq!(RenderMode::Blocks.next(), RenderMode::Ascii);
         assert_eq!(RenderMode::Ascii.next(), RenderMode::Braille);
-        assert_eq!(RenderMode::Braille.next(), RenderMode::Blocks);
+        assert_eq!(RenderMode::Braille.next(), RenderMode::Shade);
+        assert_eq!(RenderMode::Shade.next(), RenderMode::Edge);
+        assert_eq!(RenderMode::Edge.next(), RenderMode::Blocks);
     }
 }

@@ -12,7 +12,9 @@ use std::time::{Duration, Instant};
 use crate::capture::spawn_capture_thread;
 use crate::config::{Config, RenderMode};
 use crate::frame::{adjust_brightness_contrast, fit_to_terminal, resize_nearest_into, Frame};
-use crate::render::{render_ascii_into, render_blocks_into, render_braille_into};
+use crate::render::{
+    render_ascii_into, render_blocks_into, render_braille_into, render_edge_into, render_shade_into,
+};
 
 struct TerminalGuard;
 
@@ -349,7 +351,7 @@ fn render_frame_into(
             let (gw, gh) = fit_to_terminal(frame.width, frame.height, cols, draw_rows, 2.0);
             (gw, gh, gw, gh * 2)
         }
-        RenderMode::Ascii => {
+        RenderMode::Ascii | RenderMode::Shade | RenderMode::Edge => {
             let (gw, gh) = fit_to_terminal(frame.width, frame.height, cols, draw_rows, 2.0);
             (gw, gh, gw, gh)
         }
@@ -370,7 +372,7 @@ fn render_frame_into(
                 pixel_w = grid_w;
                 pixel_h = (grid_h * 2).max(1);
             }
-            RenderMode::Ascii => {
+            RenderMode::Ascii | RenderMode::Shade | RenderMode::Edge => {
                 pixel_w = grid_w;
                 pixel_h = grid_h;
             }
@@ -394,6 +396,8 @@ fn render_frame_into(
         RenderMode::Blocks => render_blocks_into(resized_buf, state.color, out),
         RenderMode::Ascii => render_ascii_into(resized_buf, state.color, out),
         RenderMode::Braille => render_braille_into(resized_buf, state.color, out),
+        RenderMode::Shade => render_shade_into(resized_buf, state.color, out),
+        RenderMode::Edge => render_edge_into(resized_buf, state.color, out),
     }
 
     let paused = if state.paused { " paused" } else { "" };

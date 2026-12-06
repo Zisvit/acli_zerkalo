@@ -220,6 +220,90 @@ pub fn render_braille_into(frame: &Frame, color: bool, out: &mut Vec<u8>) {
         out.extend_from_slice(b"\x1b[0m");
     }
 }
+#[allow(dead_code)]
+pub fn render_shade(frame: &Frame, color: bool) -> String {
+    let mut out = Vec::with_capacity(frame.width as usize * frame.height as usize * 12);
+    render_shade_into(frame, color, &mut out);
+    String::from_utf8(out).expect("shade output should be valid UTF-8")
+}
+
+pub fn render_shade_into(frame: &Frame, color: bool, out: &mut Vec<u8>) {
+    const SHADES: [char; 5] = [' ', '░', '▒', '▓', '█'];
+    out.clear();
+    out.reserve(frame.width as usize * frame.height as usize * 16);
+    for y in 0..frame.height {
+        for x in 0..frame.width {
+            let (r, g, b) = frame.get_pixel(x, y);
+            let l = luma(r, g, b) as usize;
+            let ch = SHADES[(l * 4) / 255];
+            if color {
+                push_fg(out, r, g, b);
+            }
+            push_utf8(out, ch);
+        }
+        if color {
+            out.extend_from_slice(b"\x1b[0m\x1b[K\r\n");
+        } else {
+            out.extend_from_slice(b"\x1b[K\r\n");
+        }
+    }
+    if color {
+        out.extend_from_slice(b"\x1b[0m");
+    }
+}
+
+fn luma_at(frame: &Frame, x: i32, y: i32) -> i32 {
+    let x = x.clamp(0, frame.width as i32 - 1) as u32;
+    let y = y.clamp(0, frame.height as i32 - 1) as u32;
+    let (r, g, b) = frame.get_pixel(x, y);
+    luma(r, g, b) as i32
+}
+
+#[allow(dead_code)]
+pub fn render_edge(frame: &Frame, color: bool) -> String {
+    let mut out = Vec::with_capacity(frame.width as usize * frame.height as usize * 12);
+    render_edge_into(frame, color, &mut out);
+    String::from_utf8(out).expect("edge output should be valid UTF-8")
+}
+
+pub fn render_edge_into(frame: &Frame, color: bool, out: &mut Vec<u8>) {
+    out.clear();
+    out.reserve(frame.width as usize * frame.height as usize * 16);
+    for y in 0..frame.height as i32 {
+        for x in 0..frame.width as i32 {
+            let p00 = luma_at(frame, x - 1, y - 1);
+            let p10 = luma_at(frame, x, y - 1);
+            let p20 = luma_at(frame, x + 1, y - 1);
+            let p01 = luma_at(frame, x - 1, y);
+            let p21 = luma_at(frame, x + 1, y);
+            let p02 = luma_at(frame, x - 1, y + 1);
+            let p12 = luma_at(frame, x, y + 1);
+            let p22 = luma_at(frame, x + 1, y + 1);
+            let gx = -p00 - 2 * p01 - p02 + p20 + 2 * p21 + p22;
+            let gy = -p00 - 2 * p10 - p20 + p02 + 2 * p12 + p22;
+            let mag = ((gx.abs() + gy.abs()) as u32).min(255) as u8;
+            let (r, g, b) = frame.get_pixel(x as u32, y as u32);
+            if color {
+                // tint by edge magnitude while keeping original hue a bit
+                let er = ((r as u16 * mag as u16) / 255) as u8;
+                let eg = ((g as u16 * mag as u16) / 255) as u8;
+                let eb = ((b as u16 * mag as u16) / 255) as u8;
+                push_fg(out, er, eg, eb);
+            }
+            let idx = ((mag as usize) * (ASCII_RAMP.len() - 1)) / 255;
+            out.push(ASCII_RAMP[idx]);
+        }
+        if color {
+            out.extend_from_slice(b"\x1b[0m\x1b[K\r\n");
+        } else {
+            out.extend_from_slice(b"\x1b[K\r\n");
+        }
+    }
+    if color {
+        out.extend_from_slice(b"\x1b[0m");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -321,7 +405,6 @@ mod tests {
         let out = render_braille(&frame, false);
         assert_eq!(out, "\u{2801}\x1b[K\r\n"); // dot 1 only
     }
-
     #[test]
     fn braille_color_uses_average_fg_and_reset() {
         // 2x4 solid bright frame => one full braille cell colored by average RGB.
@@ -330,5 +413,24 @@ mod tests {
         assert!(out.contains("\x1b[38;2;255;100;100m"));
         assert!(out.contains('\u{28FF}'));
         assert!(out.ends_with("\x1b[0m"));
+    }
+
+    #[test]
+    fn shade_renders_density_levels() {
+        let frame = Frame::new(2, 1, vec![0, 0, 0, 255, 255, 255]);
+        let out = render_shade(&frame, false);
+        assert!(out.contains(' '));
+        assert!(out.contains('█'));
+        assert!(out.ends_with("\x1b[K\r\n"));
+    }
+
+    #[test]
+    fn edge_renders_uniform_frame_as_blankish() {
+        let frame = Frame::new(3, 3, vec![128; 3 * 3 * 3]);
+        let out = render_edge(&frame, false);
+        // uniform frame => zero gradient => spaces (line may contain clear escape suffix)
+        let first = out.split("\x1b[K").next().unwrap();
+        assert!(first.chars().all(|c| c == ' '));
+        assert_eq!(first.chars().count(), 3);
     }
 }
