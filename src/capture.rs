@@ -155,7 +155,15 @@ fn capture_loop(device: &str, shared: &Arc<Mutex<Option<Arc<Frame>>>>) -> Result
         None => bail!("camera returned unsupported pixel format {}", fmt.fourcc),
     };
 
-    let mut stream = Stream::with_buffers(&dev, Type::VideoCapture, 2)
+    let _ = std::fs::write(
+        "/tmp/acli-zerkalo.debug",
+        format!(
+            "device={device}\nwidth={width}\nheight={height}\nstride={}\nsize={}\nfourcc={}\nactual={:?}\n",
+            fmt.stride, fmt.size, fmt.fourcc, actual
+        ),
+    );
+
+    let mut stream = Stream::with_buffers(&dev, Type::VideoCapture, 4)
         .context("failed to create capture stream")?;
 
     loop {
