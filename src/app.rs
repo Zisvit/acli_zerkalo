@@ -72,7 +72,12 @@ pub fn run(cfg: Config) -> Result<()> {
     let mut last_draw = Instant::now() - Duration::from_secs(1);
     let mut buf: Vec<u8> = Vec::with_capacity(256 * 1024);
     let mut render_buf: Vec<u8> = Vec::with_capacity(256 * 1024);
+    let mut prev_render_buf: Vec<u8> = Vec::new();
     let mut resized_buf: Frame = Frame::new(1, 1, vec![0, 0, 0]);
+    let mut dirty = true;
+    let mut last_frame_ptr: usize = 0;
+    let mut last_cols: u16 = 0;
+    let mut last_rows: u16 = 0;
 
     while state.running {
         if let Some(msg) = take_error(&err_slot) {
@@ -84,9 +89,13 @@ pub fn run(cfg: Config) -> Result<()> {
         let timeout = frame_interval.saturating_sub(last_draw.elapsed());
         if event::poll(timeout).context("event poll failed")? {
             match event::read().context("event read failed")? {
-                Event::Key(key) => handle_key(key, &mut state),
+                Event::Key(key) => {
+                    if handle_key(key, &mut state) {
+                        dirty = true;
+                    }
+                }
                 Event::Resize(_, _) => {
-                    // next loop iteration will re-read terminal size
+                    dirty = true;
                 }
                 _ => {}
             }
@@ -98,31 +107,49 @@ pub fn run(cfg: Config) -> Result<()> {
                 slot.clone()
             };
             let (cols, rows) = terminal::size().context("failed to read terminal size")?;
-            buf.clear();
-            // synchronized output begin + cursor home
-            buf.extend_from_slice(b"\x1b[?2026h\x1b[H");
-            if let Some(frame) = frame {
-                render_frame_into(
-                    &frame,
-                    cols,
-                    rows,
-                    &state,
-                    &mut resized_buf,
-                    &mut render_buf,
-                );
-                buf.extend_from_slice(&render_buf);
-                buf.extend_from_slice(b"\x1b[J");
+            let size_changed = cols != last_cols || rows != last_rows;
+            let frame_ptr = frame.as_ref().map(|f| Arc::as_ptr(f) as usize).unwrap_or(0);
+            let frame_changed = frame_ptr != last_frame_ptr;
+
+            if !dirty && !size_changed && !frame_changed {
+                last_draw = Instant::now();
+                continue;
+            }
+
+            if let Some(frame) = frame.as_ref() {
+                render_frame_into(frame, cols, rows, &state, &mut resized_buf, &mut render_buf);
+                if dirty || size_changed || frame_changed || render_buf != prev_render_buf {
+                    buf.clear();
+                    buf.extend_from_slice(b"\x1b[?2026h\x1b[H");
+                    buf.extend_from_slice(&render_buf);
+                    buf.extend_from_slice(b"\x1b[J\x1b[?2026l");
+                    out.write_all(&buf).context("failed to write frame")?;
+                    out.flush().context("failed to flush frame")?;
+                    prev_render_buf.clear();
+                    prev_render_buf.extend_from_slice(&render_buf);
+                }
             } else {
                 let msg = format!(
                     "acli-zerkalo: waiting for camera {} ... (q to quit)",
                     cfg.device
                 );
-                buf.extend_from_slice(msg.as_bytes());
-                buf.extend_from_slice(b"\x1b[K\x1b[J");
+                let msg_bytes = msg.as_bytes();
+                if dirty || size_changed || prev_render_buf != msg_bytes {
+                    buf.clear();
+                    buf.extend_from_slice(b"\x1b[?2026h\x1b[H");
+                    buf.extend_from_slice(msg_bytes);
+                    buf.extend_from_slice(b"\x1b[K\x1b[J\x1b[?2026l");
+                    out.write_all(&buf).context("failed to write frame")?;
+                    out.flush().context("failed to flush frame")?;
+                    prev_render_buf.clear();
+                    prev_render_buf.extend_from_slice(msg_bytes);
+                }
             }
-            buf.extend_from_slice(b"\x1b[?2026l");
-            out.write_all(&buf).context("failed to write frame")?;
-            out.flush().context("failed to flush frame")?;
+
+            last_frame_ptr = frame_ptr;
+            last_cols = cols;
+            last_rows = rows;
+            dirty = false;
             last_draw = Instant::now();
         }
     }
@@ -135,23 +162,44 @@ fn take_error(err_slot: &Arc<Mutex<Option<String>>>) -> Option<String> {
     slot.take()
 }
 
-fn handle_key(key: KeyEvent, state: &mut AppState) {
+fn handle_key(key: KeyEvent, state: &mut AppState) -> bool {
     if key.kind != KeyEventKind::Press {
-        return;
+        return false;
     }
     match key.code {
-        KeyCode::Char('q') | KeyCode::Esc => state.running = false,
+        KeyCode::Char('q') | KeyCode::Esc => {
+            state.running = false;
+            true
+        }
         KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-            state.running = false
+            state.running = false;
+            true
         }
-        KeyCode::Char('m') => state.mode = state.mode.next(),
-        KeyCode::Char('c') => state.color = !state.color,
-        KeyCode::Char('f') => state.mirror = !state.mirror,
+        KeyCode::Char('m') => {
+            state.mode = state.mode.next();
+            true
+        }
+        KeyCode::Char('c') => {
+            state.color = !state.color;
+            true
+        }
+        KeyCode::Char('f') => {
+            state.mirror = !state.mirror;
+            true
+        }
         KeyCode::Char('+') | KeyCode::Char('=') => {
-            state.fps = (state.fps.saturating_add(1)).min(60)
+            let next = (state.fps.saturating_add(1)).min(60);
+            let changed = next != state.fps;
+            state.fps = next;
+            changed
         }
-        KeyCode::Char('-') => state.fps = (state.fps.saturating_sub(1)).max(1),
-        _ => {}
+        KeyCode::Char('-') => {
+            let next = (state.fps.saturating_sub(1)).max(1);
+            let changed = next != state.fps;
+            state.fps = next;
+            changed
+        }
+        _ => false,
     }
 }
 

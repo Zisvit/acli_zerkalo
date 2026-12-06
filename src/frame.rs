@@ -66,6 +66,36 @@ pub fn resize_nearest_into(
     }
     out.width = target_w;
     out.height = target_h;
+
+    let threads = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .clamp(1, 8);
+    if threads <= 1 || target_h < 64 {
+        resize_rows(frame, target_w, target_h, mirror, out.rgb.as_mut_slice(), 0);
+        return;
+    }
+
+    let row_bytes = (target_w as usize) * 3;
+    let chunk_rows = (target_h as usize).div_ceil(threads);
+    std::thread::scope(|scope| {
+        for (chunk_idx, out_chunk) in out.rgb.chunks_mut(chunk_rows * row_bytes).enumerate() {
+            let y_start = (chunk_idx * chunk_rows) as u32;
+            scope.spawn(move || {
+                resize_rows(frame, target_w, target_h, mirror, out_chunk, y_start);
+            });
+        }
+    });
+}
+
+fn resize_rows(
+    frame: &Frame,
+    target_w: u32,
+    target_h: u32,
+    mirror: bool,
+    out: &mut [u8],
+    y_start: u32,
+) {
     let sw = frame.width as u64;
     let sh = frame.height as u64;
     let tw = target_w as u64;
@@ -73,20 +103,22 @@ pub fn resize_nearest_into(
     let src_w = frame.width;
     let src_stride = (frame.width * 3) as usize;
     let dst_stride = (target_w * 3) as usize;
-    for ty in 0..target_h as u64 {
-        let sy = ((ty * sh) / th) as u32;
+    let rows = (out.len() / dst_stride) as u32;
+    for dy in 0..rows {
+        let ty = y_start + dy;
+        let sy = ((ty as u64 * sh) / th) as u32;
         let src_row = &frame.rgb[(sy as usize) * src_stride..(sy as usize + 1) * src_stride];
-        let dst_row_start = (ty as usize) * dst_stride;
-        for tx in 0..target_w as u64 {
+        let dst_row_start = (dy as usize) * dst_stride;
+        for tx in 0..tw {
             let mut sx = ((tx * sw) / tw) as u32;
             if mirror {
                 sx = src_w - 1 - sx;
             }
             let si = (sx as usize) * 3;
             let di = dst_row_start + (tx as usize) * 3;
-            out.rgb[di] = src_row[si];
-            out.rgb[di + 1] = src_row[si + 1];
-            out.rgb[di + 2] = src_row[si + 2];
+            out[di] = src_row[si];
+            out[di + 1] = src_row[si + 1];
+            out[di + 2] = src_row[si + 2];
         }
     }
 }
