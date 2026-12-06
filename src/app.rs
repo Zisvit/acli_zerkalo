@@ -190,9 +190,13 @@ pub fn run(cfg: Config) -> Result<()> {
                 );
                 if dirty || size_changed || frame_changed || render_buf != prev_render_buf {
                     buf.clear();
-                    buf.extend_from_slice(b"\x1b[?2026h\x1b[H");
+                    buf.extend_from_slice(b"\x1b[?2026h\x1b[?25l\x1b[H");
                     buf.extend_from_slice(&render_buf);
-                    buf.extend_from_slice(b"\x1b[J\x1b[?2026l");
+                    if dirty || size_changed {
+                        // clear leftovers only when layout may change; avoids visible frame flash
+                        buf.extend_from_slice(b"\x1b[J");
+                    }
+                    buf.extend_from_slice(b"\x1b[?2026l");
                     out.write_all(&buf).context("failed to write frame")?;
                     out.flush().context("failed to flush frame")?;
                     prev_render_buf.clear();
@@ -206,7 +210,7 @@ pub fn run(cfg: Config) -> Result<()> {
                 let msg_bytes = msg.as_bytes();
                 if dirty || size_changed || prev_render_buf != msg_bytes {
                     buf.clear();
-                    buf.extend_from_slice(b"\x1b[?2026h\x1b[H");
+                    buf.extend_from_slice(b"\x1b[?2026h\x1b[?25l\x1b[H");
                     buf.extend_from_slice(msg_bytes);
                     buf.extend_from_slice(b"\x1b[K\x1b[J\x1b[?2026l");
                     out.write_all(&buf).context("failed to write frame")?;
