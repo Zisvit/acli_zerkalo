@@ -67,6 +67,7 @@ pub struct Config {
     pub width: u32,
     pub height: u32,
     pub list_devices: bool,
+    pub debug: bool,
 }
 
 impl Default for Config {
@@ -80,6 +81,7 @@ impl Default for Config {
             width: 1280,
             height: 720,
             list_devices: false,
+            debug: false,
         }
     }
 }
@@ -133,6 +135,7 @@ impl Config {
                 "--no-color" => cfg.color = false,
                 "--no-mirror" => cfg.mirror = false,
                 "--list-devices" => cfg.list_devices = true,
+                "--debug" => cfg.debug = true,
                 "--size" => {
                     let value = it
                         .next()
@@ -169,7 +172,7 @@ pub fn print_help() {
     println!("acli-zerkalo - terminal camera mirror (ASCII/blocks/braille/shade/edge)");
     println!();
     println!("USAGE:");
-    println!("  acli-zerkalo [--device /dev/video0] [--size 1280x720] [--fps 30] [--mode blocks|ascii|braille|shade|edge|dither|quadrant] [--no-color] [--no-mirror]");
+    println!("  acli-zerkalo [--device /dev/video0] [--size 1280x720] [--fps 30] [--mode blocks|ascii|braille|shade|edge|dither|quadrant] [--list-devices] [--debug] [--no-color] [--no-mirror]");
     println!();
     println!("OPTIONS:");
     println!("  --device <path>     Camera device (default: /dev/video0)");
@@ -179,12 +182,13 @@ pub fn print_help() {
         "  --mode <mode>       blocks|ascii|braille|shade|edge|dither|quadrant (default: blocks)"
     );
     println!("  --list-devices      List /dev/video* devices and exit");
+    println!("  --debug             Print negotiated camera format once to stderr");
     println!("  --no-color          Disable truecolor output");
     println!("  --no-mirror         Disable horizontal mirror");
     println!("  -h, --help          Show this help");
     println!("  -V, --version       Show version");
     println!();
-    println!("KEYS: q/Esc quit | m mode | c color | f flip | +/- grain | 9/0 fps | [ ] brightness | , . contrast | a auto-contrast | g/G gamma | s screenshot | p pause | d quality | r reset | h help");
+    println!("KEYS: q/Esc quit | m mode | c color | f flip | +/- grain | 9/0 fps | [ ] brightness | , . contrast | a auto-contrast | g/G gamma | e/E edge sens | t preset | s screenshot | p pause | d quality | r reset | h help");
 }
 
 #[cfg(test)]
@@ -251,6 +255,12 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.contains("WxH"));
+    }
+
+    #[test]
+    fn parse_debug_flag() {
+        let cfg = Config::parse(["acli-zerkalo", "--debug"]).unwrap();
+        assert!(cfg.debug);
     }
 
     #[test]

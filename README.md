@@ -17,7 +17,7 @@ cargo run --release -- --device /dev/video0
 Options:
 
 ```bash
-acli-zerkalo [--device /dev/video0] [--size 1280x720] [--fps 30] [--mode blocks|ascii|braille|shade|edge|dither|quadrant] [--list-devices] [--no-color] [--no-mirror]
+acli-zerkalo [--device /dev/video0] [--size 1280x720] [--fps 30] [--mode blocks|ascii|braille|shade|edge|dither|quadrant] [--list-devices] [--debug] [--no-color] [--no-mirror]
 ```
 
 ## Controls
@@ -34,9 +34,13 @@ acli-zerkalo [--device /dev/video0] [--size 1280x720] [--fps 30] [--mode blocks|
 - `,` / `.` — contrast down/up
 - `a` — toggle auto-contrast
 - `g` / `G` — gamma down/up
-- `s` — save a PPM screenshot to the current directory
-- `r` — reset tuning (grain/quality/brightness/contrast/pause/auto-contrast/gamma)
+- `e` / `E` — edge sensitivity down/up (for `edge` mode)
+- `t` — cycle presets (`natural` -> `night` -> `vivid` -> `art`)
+- `s` — save the processed frame as a PPM screenshot in the current directory (filename shown in status)
+- `r` — reset to the `natural` preset (mode/color/tuning)
 - `h` — show/hide in-app help
+
+`--debug` prints the negotiated camera format (size/stride/fourcc) to stderr once at startup.
 
 ## Test
 

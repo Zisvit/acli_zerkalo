@@ -273,11 +273,11 @@ fn luma_at(frame: &Frame, x: i32, y: i32) -> i32 {
 #[allow(dead_code)]
 pub fn render_edge(frame: &Frame, color: bool) -> String {
     let mut out = Vec::with_capacity(frame.width as usize * frame.height as usize * 12);
-    render_edge_into(frame, color, &mut out);
+    render_edge_into(frame, color, 1.0, &mut out);
     String::from_utf8(out).expect("edge output should be valid UTF-8")
 }
 
-pub fn render_edge_into(frame: &Frame, color: bool, out: &mut Vec<u8>) {
+pub fn render_edge_into(frame: &Frame, color: bool, sensitivity: f32, out: &mut Vec<u8>) {
     out.clear();
     out.reserve(frame.width as usize * frame.height as usize * 8);
     let mut last_rgb: u32 = u32::MAX;
@@ -293,7 +293,7 @@ pub fn render_edge_into(frame: &Frame, color: bool, out: &mut Vec<u8>) {
             let p22 = luma_at(frame, x + 1, y + 1);
             let gx = -p00 - 2 * p01 - p02 + p20 + 2 * p21 + p22;
             let gy = -p00 - 2 * p10 - p20 + p02 + 2 * p12 + p22;
-            let mag = ((gx.abs() + gy.abs()) as u32).min(255) as u8;
+            let mag = (((gx.abs() + gy.abs()) as f32 * sensitivity).max(0.0) as u32).min(255) as u8;
             let (r, g, b) = frame.get_pixel(x as u32, y as u32);
             if color {
                 // tint by edge magnitude while keeping original hue a bit

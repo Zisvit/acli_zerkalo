@@ -110,9 +110,10 @@ pub fn spawn_capture_thread(
     height: u32,
     shared: Arc<Mutex<Option<Arc<Frame>>>>,
     err_slot: Arc<Mutex<Option<String>>>,
+    debug: bool,
 ) -> thread::JoinHandle<()> {
     thread::spawn(move || {
-        if let Err(e) = capture_loop(&device, width, height, &shared) {
+        if let Err(e) = capture_loop(&device, width, height, &shared, debug) {
             let mut slot = err_slot.lock().unwrap_or_else(|p| p.into_inner());
             *slot = Some(format!("{e:#}"));
         }
@@ -124,6 +125,7 @@ fn capture_loop(
     req_width: u32,
     req_height: u32,
     shared: &Arc<Mutex<Option<Arc<Frame>>>>,
+    debug: bool,
 ) -> Result<()> {
     use v4l::buffer::Type;
     use v4l::io::mmap::Stream;
@@ -167,13 +169,12 @@ fn capture_loop(
         None => bail!("camera returned unsupported pixel format {}", fmt.fourcc),
     };
 
-    let _ = std::fs::write(
-        "/tmp/acli-zerkalo.debug",
-        format!(
-            "device={device}\nwidth={width}\nheight={height}\nstride={}\nsize={}\nfourcc={}\nactual={:?}\n",
-            fmt.stride, fmt.size, fmt.fourcc, actual
-        ),
-    );
+    if debug {
+        eprintln!(
+            "acli-zerkalo: device={device} {}x{} stride={} size={} fourcc={} format={:?}",
+            width, height, fmt.stride, fmt.size, fmt.fourcc, actual
+        );
+    }
 
     let mut stream = Stream::with_buffers(&dev, Type::VideoCapture, 4)
         .context("failed to create capture stream")?;

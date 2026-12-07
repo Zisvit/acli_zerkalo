@@ -80,6 +80,81 @@ impl Quality {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Preset {
+    Natural,
+    Night,
+    Vivid,
+    Art,
+}
+
+impl Preset {
+    fn next(self) -> Self {
+        match self {
+            Self::Natural => Self::Night,
+            Self::Night => Self::Vivid,
+            Self::Vivid => Self::Art,
+            Self::Art => Self::Natural,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Natural => "natural",
+            Self::Night => "night",
+            Self::Vivid => "vivid",
+            Self::Art => "art",
+        }
+    }
+
+    fn apply(self, state: &mut AppState) {
+        match self {
+            Self::Natural => {
+                state.color = true;
+                state.quality = Quality::Full;
+                state.brightness = 0;
+                state.contrast = 100;
+                state.grain = 100;
+                state.auto_contrast = false;
+                state.gamma = 1.0;
+                state.edge_sensitivity = 1.0;
+            }
+            Self::Night => {
+                state.color = true;
+                state.quality = Quality::High;
+                state.brightness = 25;
+                state.contrast = 120;
+                state.grain = 120;
+                state.auto_contrast = true;
+                state.gamma = 0.8;
+                state.edge_sensitivity = 1.2;
+            }
+            Self::Vivid => {
+                state.color = true;
+                state.quality = Quality::Full;
+                state.brightness = 5;
+                state.contrast = 150;
+                state.grain = 100;
+                state.auto_contrast = true;
+                state.gamma = 1.1;
+                state.edge_sensitivity = 1.0;
+            }
+            Self::Art => {
+                state.color = false;
+                state.mode = RenderMode::Braille;
+                state.quality = Quality::Balanced;
+                state.brightness = 0;
+                state.contrast = 140;
+                state.grain = 130;
+                state.auto_contrast = true;
+                state.gamma = 1.0;
+                state.edge_sensitivity = 1.8;
+            }
+        }
+        state.preset = self;
+    }
+}
+
 struct AppState {
     mode: RenderMode,
     color: bool,
@@ -93,13 +168,15 @@ struct AppState {
     contrast: i16,   // 50..200 (percent)
     grain: u16,      // 50..300 (%), 100 = normal, higher = coarser
     auto_contrast: bool,
-    gamma: f32, // 0.5..2.5, 1.0 = neutral
+    gamma: f32,            // 0.5..2.5, 1.0 = neutral
+    edge_sensitivity: f32, // 0.3..3.0, 1.0 = neutral
+    preset: Preset,
     screenshot: bool,
 }
 
 impl AppState {
     fn from_config(cfg: &Config) -> Self {
-        Self {
+        let mut state = Self {
             mode: cfg.mode,
             color: cfg.color,
             mirror: cfg.mirror,
@@ -113,8 +190,14 @@ impl AppState {
             grain: 100,
             auto_contrast: false,
             gamma: 1.0,
+            edge_sensitivity: 1.0,
+            preset: Preset::Natural,
             screenshot: false,
-        }
+        };
+        Preset::Natural.apply(&mut state);
+        state.mode = cfg.mode;
+        state.color = cfg.color;
+        state
     }
 }
 
@@ -127,6 +210,7 @@ pub fn run(cfg: Config) -> Result<()> {
         cfg.height,
         Arc::clone(&shared),
         Arc::clone(&err_slot),
+        cfg.debug,
     );
 
     let _guard = TerminalGuard::enter()?;
@@ -143,6 +227,7 @@ pub fn run(cfg: Config) -> Result<()> {
     let mut last_cols: u16 = 0;
     let mut last_rows: u16 = 0;
     let mut frozen_frame: Option<Arc<Frame>> = None;
+    let mut notice: Option<(String, Instant)> = None;
 
     while state.running {
         if let Some(msg) = take_error(&err_slot) {
@@ -189,13 +274,6 @@ pub fn run(cfg: Config) -> Result<()> {
                 continue;
             }
 
-            if state.screenshot {
-                state.screenshot = false;
-                if let Some(frame) = frame.as_ref() {
-                    let _ = save_screenshot(frame);
-                }
-            }
-
             if let Some(frame) = frame.as_ref() {
                 render_frame_into(
                     frame,
@@ -205,7 +283,25 @@ pub fn run(cfg: Config) -> Result<()> {
                     &mut sample_buf,
                     &mut resized_buf,
                     &mut render_buf,
+                    notice.as_ref().map(|(text, _)| text.as_str()),
                 );
+                if state.screenshot {
+                    state.screenshot = false;
+                    notice = Some((
+                        match save_screenshot(&resized_buf) {
+                            Ok(path) => format!("saved {}", path.display()),
+                            Err(err) => format!("screenshot failed: {err}"),
+                        },
+                        Instant::now(),
+                    ));
+                    dirty = true;
+                }
+                if let Some((_, at)) = notice.as_ref() {
+                    if at.elapsed() >= Duration::from_secs(3) {
+                        notice = None;
+                        dirty = true;
+                    }
+                }
                 if dirty || size_changed || frame_changed || render_buf != prev_render_buf {
                     buf.clear();
                     buf.extend_from_slice(b"\x1b[?2026h\x1b[?25l\x1b[H");
@@ -250,11 +346,11 @@ pub fn run(cfg: Config) -> Result<()> {
 }
 
 fn save_screenshot(frame: &Frame) -> std::io::Result<std::path::PathBuf> {
-    let secs = std::time::SystemTime::now()
+    let millis = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
+        .map(|d| d.as_millis())
         .unwrap_or(0);
-    let path = std::path::PathBuf::from(format!("acli-zerkalo-{secs}.ppm"));
+    let path = std::path::PathBuf::from(format!("acli-zerkalo-{millis}.ppm"));
     let mut out = Vec::with_capacity(16 + frame.rgb.len());
     out.extend_from_slice(format!("P6\n{} {}\n255\n", frame.width, frame.height).as_bytes());
     out.extend_from_slice(&frame.rgb);
@@ -372,21 +468,35 @@ fn handle_key(key: KeyEvent, state: &mut AppState) -> bool {
             state.screenshot = true;
             false
         }
+        KeyCode::Char('t') => {
+            state.preset = state.preset.next();
+            state.preset.apply(state);
+            true
+        }
+        KeyCode::Char('e') => {
+            let next = (state.edge_sensitivity - 0.2).max(0.3);
+            let changed = (next - state.edge_sensitivity).abs() > f32::EPSILON;
+            state.edge_sensitivity = next;
+            changed
+        }
+        KeyCode::Char('E') => {
+            let next = (state.edge_sensitivity + 0.2).min(3.0);
+            let changed = (next - state.edge_sensitivity).abs() > f32::EPSILON;
+            state.edge_sensitivity = next;
+            changed
+        }
         KeyCode::Char('r') => {
-            let changed = state.brightness != 0
+            state.paused = false;
+            let changed = state.preset != Preset::Natural
+                || state.brightness != 0
                 || state.contrast != 100
                 || state.quality != Quality::Full
-                || state.paused
                 || state.grain != 100
                 || state.auto_contrast
-                || (state.gamma - 1.0).abs() > f32::EPSILON;
-            state.brightness = 0;
-            state.contrast = 100;
-            state.quality = Quality::Full;
-            state.paused = false;
-            state.grain = 100;
-            state.auto_contrast = false;
-            state.gamma = 1.0;
+                || (state.gamma - 1.0).abs() > f32::EPSILON
+                || (state.edge_sensitivity - 1.0).abs() > f32::EPSILON
+                || state.color;
+            Preset::Natural.apply(state);
             changed
         }
         _ => false,
@@ -406,10 +516,12 @@ fn render_frame(frame: &Frame, cols: u16, rows: u16, state: &AppState) -> String
         &mut sample_buf,
         &mut resized_buf,
         &mut out,
+        None,
     );
     String::from_utf8(out).expect("frame output should be valid UTF-8")
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_frame_into(
     frame: &Frame,
     cols: u16,
@@ -418,6 +530,7 @@ fn render_frame_into(
     sample_buf: &mut Frame,
     resized_buf: &mut Frame,
     out: &mut Vec<u8>,
+    notice: Option<&str>,
 ) {
     let cols = cols.max(2) as u32;
     let rows = rows.max(2) as u32;
@@ -474,14 +587,15 @@ fn render_frame_into(
         RenderMode::Ascii => render_ascii_into(resized_buf, state.color, out),
         RenderMode::Braille => render_braille_into(resized_buf, state.color, out),
         RenderMode::Shade => render_shade_into(resized_buf, state.color, out),
-        RenderMode::Edge => render_edge_into(resized_buf, state.color, out),
+        RenderMode::Edge => render_edge_into(resized_buf, state.color, state.edge_sensitivity, out),
         RenderMode::Dither => render_dither_into(resized_buf, state.color, out),
         RenderMode::Quadrant => render_quadrant_into(resized_buf, state.color, out),
     }
 
     let paused = if state.paused { " paused" } else { "" };
+    let notice_text = notice.map(|n| format!(" {n}")).unwrap_or_default();
     let status = format!(
-        "\x1b[0m\x1b[2m[{}] {}x{} color:{} mirror:{} fps:{} grain:{}% q:{} bri:{} con:{} ac:{} g:{:.1}{}  (h help, q quit)\x1b[0m\x1b[K",
+        "\x1b[0m\x1b[2m[{}] {}x{} color:{} mirror:{} fps:{} grain:{}% q:{} bri:{} con:{} ac:{} g:{:.1} es:{:.1} ps:{}{}{}  (h help, q quit)\x1b[0m\x1b[K",
         state.mode.as_str(),
         grid_w,
         grid_h,
@@ -494,15 +608,18 @@ fn render_frame_into(
         state.contrast,
         if state.auto_contrast { "on" } else { "off" },
         state.gamma,
+        state.edge_sensitivity,
+        state.preset.label(),
         paused,
+        notice_text,
     );
     out.extend_from_slice(status.as_bytes());
 
     if state.show_help {
         let help1 =
-            "\r\n\x1b[2mkeys: q/esc quit  m mode  c color  f mirror  +/- grain  9/0 fps  p pause  d quality\x1b[0m\x1b[K";
+            "\r\n\x1b[2mkeys: q/esc quit  m mode  c color  f mirror  +/- grain  9/0 fps  t preset  p pause  d quality\x1b[0m\x1b[K";
         let help2 =
-            "\r\n\x1b[2m      [ ] brightness  , . contrast  r reset  h hide help\x1b[0m\x1b[K";
+            "\r\n\x1b[2m      [ ] brightness  , . contrast  a auto-contrast  g/G gamma  e/E edge  s shot  r reset  h hide\x1b[0m\x1b[K";
         out.extend_from_slice(help1.as_bytes());
         out.extend_from_slice(help2.as_bytes());
     }
@@ -568,12 +685,65 @@ mod tests {
     }
 
     #[test]
+    fn preset_cycles_and_applies() {
+        let mut state = AppState::from_config(&cfg());
+        assert_eq!(state.preset, Preset::Natural);
+        handle_key(
+            KeyEvent::new(KeyCode::Char('t'), KeyModifiers::NONE),
+            &mut state,
+        );
+        assert_eq!(state.preset, Preset::Night);
+        assert!(state.auto_contrast);
+        handle_key(
+            KeyEvent::new(KeyCode::Char('t'), KeyModifiers::NONE),
+            &mut state,
+        );
+        assert_eq!(state.preset, Preset::Vivid);
+        handle_key(
+            KeyEvent::new(KeyCode::Char('t'), KeyModifiers::NONE),
+            &mut state,
+        );
+        assert_eq!(state.preset, Preset::Art);
+        assert_eq!(state.mode, RenderMode::Braille);
+        handle_key(
+            KeyEvent::new(KeyCode::Char('t'), KeyModifiers::NONE),
+            &mut state,
+        );
+        assert_eq!(state.preset, Preset::Natural);
+    }
+
+    #[test]
+    fn edge_sensitivity_is_bounded_and_resets() {
+        let mut state = AppState::from_config(&cfg());
+        for _ in 0..30 {
+            handle_key(
+                KeyEvent::new(KeyCode::Char('E'), KeyModifiers::NONE),
+                &mut state,
+            );
+        }
+        assert!((state.edge_sensitivity - 3.0).abs() < f32::EPSILON);
+        for _ in 0..30 {
+            handle_key(
+                KeyEvent::new(KeyCode::Char('e'), KeyModifiers::NONE),
+                &mut state,
+            );
+        }
+        assert!((state.edge_sensitivity - 0.3).abs() < f32::EPSILON);
+        handle_key(
+            KeyEvent::new(KeyCode::Char('r'), KeyModifiers::NONE),
+            &mut state,
+        );
+        assert!((state.edge_sensitivity - 1.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
     fn render_frame_returns_non_empty_status() {
         let frame = Frame::new(4, 4, vec![128; 4 * 4 * 3]);
         let state = AppState::from_config(&cfg());
         let out = render_frame(&frame, 40, 20, &state);
         assert!(out.contains("blocks"));
         assert!(out.contains("quit"));
+        assert!(out.contains("natural"));
     }
 
     #[test]
