@@ -9,6 +9,9 @@ pub enum RenderMode {
     Edge,
     Dither,
     Quadrant,
+    Sextant,
+    Stipple,
+    Neon,
 }
 
 impl RenderMode {
@@ -21,7 +24,10 @@ impl RenderMode {
             Self::Shade => Self::Edge,
             Self::Edge => Self::Dither,
             Self::Dither => Self::Quadrant,
-            Self::Quadrant => Self::Blocks,
+            Self::Quadrant => Self::Sextant,
+            Self::Sextant => Self::Stipple,
+            Self::Stipple => Self::Neon,
+            Self::Neon => Self::Blocks,
         }
     }
 
@@ -34,6 +40,9 @@ impl RenderMode {
             Self::Edge => "edge",
             Self::Dither => "dither",
             Self::Quadrant => "quadrant",
+            Self::Sextant => "sextant",
+            Self::Stipple => "stipple",
+            Self::Neon => "neon",
         }
     }
 }
@@ -50,8 +59,11 @@ impl std::str::FromStr for RenderMode {
             "edge" | "edges" => Ok(Self::Edge),
             "dither" => Ok(Self::Dither),
             "quadrant" | "quad" => Ok(Self::Quadrant),
+            "sextant" => Ok(Self::Sextant),
+            "stipple" => Ok(Self::Stipple),
+            "neon" => Ok(Self::Neon),
             _ => bail!(
-                "unknown mode '{s}' (expected: blocks|ascii|braille|shade|edge|dither|quadrant)"
+                "unknown mode '{s}' (expected: blocks|ascii|braille|shade|edge|dither|quadrant|sextant|stipple|neon)"
             ),
         }
     }
@@ -172,14 +184,14 @@ pub fn print_help() {
     println!("acli-zerkalo - terminal camera mirror (ASCII/blocks/braille/shade/edge)");
     println!();
     println!("USAGE:");
-    println!("  acli-zerkalo [--device /dev/video0] [--size 1280x720] [--fps 30] [--mode blocks|ascii|braille|shade|edge|dither|quadrant] [--list-devices] [--debug] [--no-color] [--no-mirror]");
+    println!("  acli-zerkalo [--device /dev/video0] [--size 1280x720] [--fps 30] [--mode blocks|ascii|braille|shade|edge|dither|quadrant|sextant|stipple|neon] [--list-devices] [--debug] [--no-color] [--no-mirror]");
     println!();
     println!("OPTIONS:");
     println!("  --device <path>     Camera device (default: /dev/video0)");
     println!("  --size <WxH>        Requested camera size (default: 1280x720)");
     println!("  --fps <n>           FPS cap, 1..60 (default: 30)");
     println!(
-        "  --mode <mode>       blocks|ascii|braille|shade|edge|dither|quadrant (default: blocks)"
+        "  --mode <mode>       blocks|ascii|braille|shade|edge|dither|quadrant|sextant|stipple|neon (default: blocks)"
     );
     println!("  --list-devices      List /dev/video* devices and exit");
     println!("  --debug             Print negotiated camera format once to stderr");
@@ -271,6 +283,31 @@ mod tests {
         assert_eq!(RenderMode::Shade.next(), RenderMode::Edge);
         assert_eq!(RenderMode::Edge.next(), RenderMode::Dither);
         assert_eq!(RenderMode::Dither.next(), RenderMode::Quadrant);
-        assert_eq!(RenderMode::Quadrant.next(), RenderMode::Blocks);
+        assert_eq!(RenderMode::Quadrant.next(), RenderMode::Sextant);
+        assert_eq!(RenderMode::Sextant.next(), RenderMode::Stipple);
+        assert_eq!(RenderMode::Stipple.next(), RenderMode::Neon);
+        assert_eq!(RenderMode::Neon.next(), RenderMode::Blocks);
+    }
+
+    #[test]
+    fn parse_new_modes() {
+        assert_eq!(
+            Config::parse(["acli-zerkalo", "--mode", "sextant"])
+                .unwrap()
+                .mode,
+            RenderMode::Sextant
+        );
+        assert_eq!(
+            Config::parse(["acli-zerkalo", "--mode", "stipple"])
+                .unwrap()
+                .mode,
+            RenderMode::Stipple
+        );
+        assert_eq!(
+            Config::parse(["acli-zerkalo", "--mode", "neon"])
+                .unwrap()
+                .mode,
+            RenderMode::Neon
+        );
     }
 }

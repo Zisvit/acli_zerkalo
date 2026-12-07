@@ -543,7 +543,12 @@ fn render_frame_into(
             let (gw, gh) = fit_to_terminal(frame.width, frame.height, cols, draw_rows, 2.0);
             (gw, gh, gw, gh * 2)
         }
-        RenderMode::Ascii | RenderMode::Shade | RenderMode::Edge | RenderMode::Dither => {
+        RenderMode::Ascii
+        | RenderMode::Shade
+        | RenderMode::Edge
+        | RenderMode::Dither
+        | RenderMode::Stipple
+        | RenderMode::Neon => {
             let (gw, gh) = fit_to_terminal(frame.width, frame.height, cols, draw_rows, 2.0);
             (gw, gh, gw, gh)
         }
@@ -554,6 +559,10 @@ fn render_frame_into(
         RenderMode::Quadrant => {
             let (gw, gh) = fit_to_terminal(frame.width, frame.height, cols, draw_rows, 2.0);
             (gw, gh, gw * 2, gh * 2)
+        }
+        RenderMode::Sextant => {
+            let (gw, gh) = fit_to_terminal(frame.width, frame.height, cols, draw_rows, 2.0);
+            (gw, gh, gw * 2, gh * 3)
         }
     };
 
@@ -590,6 +599,10 @@ fn render_frame_into(
         RenderMode::Edge => render_edge_into(resized_buf, state.color, state.edge_sensitivity, out),
         RenderMode::Dither => render_dither_into(resized_buf, state.color, out),
         RenderMode::Quadrant => render_quadrant_into(resized_buf, state.color, out),
+        // Temporary fallback until Task 4-7 add dedicated renderers.
+        RenderMode::Sextant => render_ascii_into(resized_buf, state.color, out),
+        RenderMode::Stipple => render_ascii_into(resized_buf, state.color, out),
+        RenderMode::Neon => render_edge_into(resized_buf, state.color, state.edge_sensitivity, out),
     }
 
     let paused = if state.paused { " paused" } else { "" };
