@@ -200,7 +200,7 @@ fn apply_palette(r: u8, g: u8, b: u8, palette: Palette) -> (u8, u8, u8) {
         }
         Palette::Green => (0, lum, 0),
         Palette::Thermal => {
-            // 0..255 -> blue-cyan-green-yellow-red-white
+            // 0..255 -> blue-cyan-green-yellow-red
             let t = lum as f32 / 255.0;
             let (rf, gf, bf) = if t < 0.25 {
                 (0.0, t * 4.0, 1.0)
@@ -553,8 +553,8 @@ fn handle_key(key: KeyEvent, state: &mut AppState) -> bool {
             changed
         }
         KeyCode::Char('r') => {
-            state.paused = false;
-            let changed = state.preset != Preset::Natural
+            let changed = state.paused
+                || state.preset != Preset::Natural
                 || state.brightness != 0
                 || state.contrast != 100
                 || state.quality != Quality::Full
@@ -563,7 +563,8 @@ fn handle_key(key: KeyEvent, state: &mut AppState) -> bool {
                 || (state.gamma - 1.0).abs() > f32::EPSILON
                 || (state.edge_sensitivity - 1.0).abs() > f32::EPSILON
                 || state.palette != Palette::Natural
-                || state.color;
+                || !state.color;
+            state.paused = false;
             Preset::Natural.apply(state);
             changed
         }
