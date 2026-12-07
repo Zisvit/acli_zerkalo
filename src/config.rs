@@ -181,7 +181,7 @@ fn parse_size(s: &str) -> Result<(u32, u32)> {
 }
 
 pub fn print_help() {
-    println!("acli-zerkalo - terminal camera mirror (ASCII/blocks/braille/shade/edge)");
+    println!("acli-zerkalo - terminal camera mirror (Unicode/ASCII render modes)");
     println!();
     println!("USAGE:");
     println!("  acli-zerkalo [--device /dev/video0] [--size 1280x720] [--fps 30] [--mode blocks|ascii|braille|shade|edge|dither|quadrant|sextant|stipple|neon] [--list-devices] [--debug] [--no-color] [--no-mirror]");
