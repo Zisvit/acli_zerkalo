@@ -118,6 +118,7 @@ impl Preset {
                 state.auto_contrast = false;
                 state.gamma = 1.0;
                 state.edge_sensitivity = 1.0;
+                state.palette = Palette::Natural;
             }
             Self::Night => {
                 state.color = true;
@@ -128,6 +129,7 @@ impl Preset {
                 state.auto_contrast = true;
                 state.gamma = 0.8;
                 state.edge_sensitivity = 1.2;
+                state.palette = Palette::Green;
             }
             Self::Vivid => {
                 state.color = true;
@@ -138,6 +140,7 @@ impl Preset {
                 state.auto_contrast = true;
                 state.gamma = 1.1;
                 state.edge_sensitivity = 1.0;
+                state.palette = Palette::Natural;
             }
             Self::Art => {
                 state.color = false;
@@ -149,9 +152,67 @@ impl Preset {
                 state.auto_contrast = true;
                 state.gamma = 1.0;
                 state.edge_sensitivity = 1.8;
+                state.palette = Palette::Thermal;
             }
         }
         state.preset = self;
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Palette {
+    Natural,
+    Amber,
+    Green,
+    Thermal,
+}
+
+impl Palette {
+    fn next(self) -> Self {
+        match self {
+            Self::Natural => Self::Amber,
+            Self::Amber => Self::Green,
+            Self::Green => Self::Thermal,
+            Self::Thermal => Self::Natural,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Natural => "natural",
+            Self::Amber => "amber",
+            Self::Green => "green",
+            Self::Thermal => "thermal",
+        }
+    }
+}
+
+#[allow(dead_code)]
+fn apply_palette(r: u8, g: u8, b: u8, palette: Palette) -> (u8, u8, u8) {
+    let lum = ((77u16 * r as u16 + 150u16 * g as u16 + 29u16 * b as u16) >> 8) as u8;
+    match palette {
+        Palette::Natural => (r, g, b),
+        Palette::Amber => {
+            let rr = ((lum as u16 * 255) / 255) as u8;
+            let gg = ((lum as u16 * 180) / 255) as u8;
+            let bb = ((lum as u16 * 60) / 255) as u8;
+            (rr, gg, bb)
+        }
+        Palette::Green => (0, lum, 0),
+        Palette::Thermal => {
+            // 0..255 -> blue-cyan-green-yellow-red-white
+            let t = lum as f32 / 255.0;
+            let (rf, gf, bf) = if t < 0.25 {
+                (0.0, t * 4.0, 1.0)
+            } else if t < 0.5 {
+                (0.0, 1.0, 1.0 - (t - 0.25) * 4.0)
+            } else if t < 0.75 {
+                ((t - 0.5) * 4.0, 1.0, 0.0)
+            } else {
+                (1.0, 1.0 - (t - 0.75) * 4.0, 0.0)
+            };
+            ((rf * 255.0) as u8, (gf * 255.0) as u8, (bf * 255.0) as u8)
+        }
     }
 }
 
@@ -171,6 +232,7 @@ struct AppState {
     gamma: f32,            // 0.5..2.5, 1.0 = neutral
     edge_sensitivity: f32, // 0.3..3.0, 1.0 = neutral
     preset: Preset,
+    palette: Palette,
     screenshot: bool,
 }
 
@@ -192,6 +254,7 @@ impl AppState {
             gamma: 1.0,
             edge_sensitivity: 1.0,
             preset: Preset::Natural,
+            palette: Palette::Natural,
             screenshot: false,
         };
         Preset::Natural.apply(&mut state);
@@ -473,6 +536,10 @@ fn handle_key(key: KeyEvent, state: &mut AppState) -> bool {
             state.preset.apply(state);
             true
         }
+        KeyCode::Char('k') => {
+            state.palette = state.palette.next();
+            true
+        }
         KeyCode::Char('e') => {
             let next = (state.edge_sensitivity - 0.2).max(0.3);
             let changed = (next - state.edge_sensitivity).abs() > f32::EPSILON;
@@ -495,6 +562,7 @@ fn handle_key(key: KeyEvent, state: &mut AppState) -> bool {
                 || state.auto_contrast
                 || (state.gamma - 1.0).abs() > f32::EPSILON
                 || (state.edge_sensitivity - 1.0).abs() > f32::EPSILON
+                || state.palette != Palette::Natural
                 || state.color;
             Preset::Natural.apply(state);
             changed
@@ -608,7 +676,7 @@ fn render_frame_into(
     let paused = if state.paused { " paused" } else { "" };
     let notice_text = notice.map(|n| format!(" {n}")).unwrap_or_default();
     let status = format!(
-        "\x1b[0m\x1b[2m[{}] {}x{} color:{} mirror:{} fps:{} grain:{}% q:{} bri:{} con:{} ac:{} g:{:.1} es:{:.1} ps:{}{}{}  (h help, q quit)\x1b[0m\x1b[K",
+        "\x1b[0m\x1b[2m[{}] {}x{} color:{} mirror:{} fps:{} grain:{}% q:{} bri:{} con:{} ac:{} g:{:.1} es:{:.1} ps:{} pal:{}{}{}  (h help, q quit)\x1b[0m\x1b[K",
         state.mode.as_str(),
         grid_w,
         grid_h,
@@ -623,6 +691,7 @@ fn render_frame_into(
         state.gamma,
         state.edge_sensitivity,
         state.preset.label(),
+        state.palette.label(),
         paused,
         notice_text,
     );
@@ -632,7 +701,7 @@ fn render_frame_into(
         let help1 =
             "\r\n\x1b[2mkeys: q/esc quit  m mode  c color  f mirror  +/- grain  9/0 fps  t preset  p pause  d quality\x1b[0m\x1b[K";
         let help2 =
-            "\r\n\x1b[2m      [ ] brightness  , . contrast  a auto-contrast  g/G gamma  e/E edge  s shot  r reset  h hide\x1b[0m\x1b[K";
+            "\r\n\x1b[2m      [ ] brightness  , . contrast  a auto-contrast  g/G gamma  e/E edge  s shot  k palette  r reset  h hide\x1b[0m\x1b[K";
         out.extend_from_slice(help1.as_bytes());
         out.extend_from_slice(help2.as_bytes());
     }
@@ -861,5 +930,36 @@ mod tests {
         assert_eq!(state.brightness, 0);
         assert_eq!(state.contrast, 100);
         assert_eq!(state.grain, 100);
+    }
+
+    #[test]
+    fn palette_cycles_and_applies() {
+        let mut state = AppState::from_config(&cfg());
+        assert_eq!(state.palette, Palette::Natural);
+        handle_key(
+            KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE),
+            &mut state,
+        );
+        assert_eq!(state.palette, Palette::Amber);
+        handle_key(
+            KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE),
+            &mut state,
+        );
+        assert_eq!(state.palette, Palette::Green);
+        handle_key(
+            KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE),
+            &mut state,
+        );
+        assert_eq!(state.palette, Palette::Thermal);
+    }
+
+    #[test]
+    fn apply_palette_transforms_colors() {
+        let (r, g, b) = apply_palette(100, 150, 200, Palette::Natural);
+        assert_eq!((r, g, b), (100, 150, 200));
+        let (r, g, b) = apply_palette(100, 150, 200, Palette::Green);
+        assert_eq!(r, 0);
+        assert_eq!(b, 0);
+        assert!(g > 0);
     }
 }
