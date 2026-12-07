@@ -187,7 +187,6 @@ impl Palette {
     }
 }
 
-#[allow(dead_code)]
 fn apply_palette(r: u8, g: u8, b: u8, palette: Palette) -> (u8, u8, u8) {
     let lum = ((77u16 * r as u16 + 150u16 * g as u16 + 29u16 * b as u16) >> 8) as u8;
     match palette {
@@ -213,6 +212,17 @@ fn apply_palette(r: u8, g: u8, b: u8, palette: Palette) -> (u8, u8, u8) {
             };
             ((rf * 255.0) as u8, (gf * 255.0) as u8, (bf * 255.0) as u8)
         }
+    }
+}
+
+fn apply_palette_to_frame(frame: &mut Frame, palette: Palette) {
+    let mut i = 0usize;
+    while i + 2 < frame.rgb.len() {
+        let (r, g, b) = apply_palette(frame.rgb[i], frame.rgb[i + 1], frame.rgb[i + 2], palette);
+        frame.rgb[i] = r;
+        frame.rgb[i + 1] = g;
+        frame.rgb[i + 2] = b;
+        i += 3;
     }
 }
 
@@ -659,6 +669,9 @@ fn render_frame_into(
         auto_contrast(resized_buf);
     }
     adjust_gamma(resized_buf, state.gamma);
+    if state.color && state.palette != Palette::Natural {
+        apply_palette_to_frame(resized_buf, state.palette);
+    }
 
     match state.mode {
         RenderMode::Blocks => render_blocks_into(resized_buf, state.color, out),
@@ -962,5 +975,17 @@ mod tests {
         assert_eq!(r, 0);
         assert_eq!(b, 0);
         assert!(g > 0);
+    }
+
+    #[test]
+    fn palette_changes_render_output_color() {
+        // Red input: without palette it renders as 38;2;200;50;50.
+        // With Green palette R/B are zeroed, so output must contain 38;2;0;.
+        let frame = Frame::new(1, 1, vec![200, 50, 50]);
+        let mut state = AppState::from_config(&cfg());
+        state.mode = RenderMode::Ascii;
+        state.palette = Palette::Green;
+        let out = render_frame(&frame, 10, 5, &state);
+        assert!(out.contains("38;2;0;"), "output was: {out}");
     }
 }
