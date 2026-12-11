@@ -17,7 +17,8 @@ use crate::frame::{
 };
 use crate::render::{
     render_ascii_into, render_blocks_into, render_braille_into, render_dither_into,
-    render_edge_into, render_quadrant_into, render_shade_into,
+    render_edge_into, render_neon_into, render_quadrant_into, render_sextant_into,
+    render_shade_into, render_stipple_into,
 };
 
 struct TerminalGuard;
@@ -681,10 +682,9 @@ fn render_frame_into(
         RenderMode::Edge => render_edge_into(resized_buf, state.color, state.edge_sensitivity, out),
         RenderMode::Dither => render_dither_into(resized_buf, state.color, out),
         RenderMode::Quadrant => render_quadrant_into(resized_buf, state.color, out),
-        // Temporary fallback until Task 4-7 add dedicated renderers.
-        RenderMode::Sextant => render_ascii_into(resized_buf, state.color, out),
-        RenderMode::Stipple => render_ascii_into(resized_buf, state.color, out),
-        RenderMode::Neon => render_edge_into(resized_buf, state.color, state.edge_sensitivity, out),
+        RenderMode::Sextant => render_sextant_into(resized_buf, state.color, out),
+        RenderMode::Stipple => render_stipple_into(resized_buf, state.color, out),
+        RenderMode::Neon => render_neon_into(resized_buf, state.color, state.edge_sensitivity, out),
     }
 
     let paused = if state.paused { " paused" } else { "" };

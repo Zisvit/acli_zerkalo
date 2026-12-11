@@ -523,6 +523,209 @@ pub fn render_quadrant(frame: &Frame, color: bool) -> String {
     String::from_utf8(out).expect("quadrant output should be valid UTF-8")
 }
 
+fn sextant_char(mask: u8) -> char {
+    // 2 cols x 3 rows, bits: TL=1, TR=2, ML=4, MR=8, BL=16, BR=32
+    const SEXTANTS: [char; 64] = [
+        ' ',
+        '\u{1FB00}', '\u{1FB01}', '\u{1FB02}', '\u{1FB03}', '\u{1FB04}', '\u{1FB05}', '\u{1FB06}',
+        '\u{1FB07}', '\u{1FB08}', '\u{1FB09}', '\u{1FB0A}', '\u{1FB0B}', '\u{1FB0C}', '\u{1FB0D}', '\u{1FB0E}',
+        '\u{1FB0F}', '\u{1FB10}', '\u{1FB11}', '\u{1FB12}', '\u{1FB13}', '\u{258C}',  '\u{1FB14}', '\u{1FB15}',
+        '\u{1FB16}', '\u{1FB17}', '\u{1FB18}', '\u{1FB19}', '\u{1FB1A}', '\u{1FB1B}', '\u{1FB1C}', '\u{1FB1D}',
+        '\u{1FB1E}', '\u{1FB1F}', '\u{1FB20}', '\u{1FB21}', '\u{1FB22}', '\u{1FB23}', '\u{1FB24}', '\u{1FB25}',
+        '\u{1FB26}', '\u{1FB27}', '\u{2590}',  '\u{1FB28}', '\u{1FB29}', '\u{1FB2A}', '\u{1FB2B}', '\u{1FB2C}',
+        '\u{1FB2D}', '\u{1FB2E}', '\u{1FB2F}', '\u{1FB30}', '\u{1FB31}', '\u{1FB32}', '\u{1FB33}', '\u{1FB34}',
+        '\u{1FB35}', '\u{1FB36}', '\u{1FB37}', '\u{1FB38}', '\u{1FB39}', '\u{1FB3A}', '\u{1FB3B}', '\u{2588}',
+    ];
+    SEXTANTS[(mask & 0x3F) as usize]
+}
+
+pub fn render_sextant_into(frame: &Frame, color: bool, out: &mut Vec<u8>) {
+    out.clear();
+    let cols = frame.width.div_ceil(2);
+    let rows = frame.height.div_ceil(3);
+    out.reserve((cols as usize) * (rows as usize) * 20);
+    for cy in 0..rows {
+        for cx in 0..cols {
+            let mut mask = 0u8;
+            let mut r_sum = 0u32;
+            let mut g_sum = 0u32;
+            let mut b_sum = 0u32;
+            let mut count = 0u32;
+            let mut fg_r = 0u32;
+            let mut fg_g = 0u32;
+            let mut fg_b = 0u32;
+            let mut fg_n = 0u32;
+            let mut bg_r = 0u32;
+            let mut bg_g = 0u32;
+            let mut bg_b = 0u32;
+            let mut bg_n = 0u32;
+            let coords = [
+                (0u32, 0u32, 1u8),
+                (1, 0, 2u8),
+                (0, 1, 4u8),
+                (1, 1, 8u8),
+                (0, 2, 16u8),
+                (1, 2, 32u8),
+            ];
+            let mut avg_l = 0u32;
+            for (dx, dy, _) in coords {
+                let x = cx * 2 + dx;
+                let y = cy * 3 + dy;
+                if x < frame.width && y < frame.height {
+                    let (r, g, b) = frame.get_pixel(x, y);
+                    avg_l += luma(r, g, b) as u32;
+                    r_sum += r as u32;
+                    g_sum += g as u32;
+                    b_sum += b as u32;
+                    count += 1;
+                }
+            }
+            let threshold = if count > 0 { (avg_l / count) as u8 } else { 128 };
+            let t = threshold.clamp(64, 220);
+            for (dx, dy, bit) in coords {
+                let x = cx * 2 + dx;
+                let y = cy * 3 + dy;
+                let (r, g, b) = if x < frame.width && y < frame.height {
+                    frame.get_pixel(x, y)
+                } else {
+                    (0, 0, 0)
+                };
+                let lum = luma(r, g, b);
+                if lum >= t {
+                    mask |= bit;
+                    fg_r += r as u32;
+                    fg_g += g as u32;
+                    fg_b += b as u32;
+                    fg_n += 1;
+                } else {
+                    bg_r += r as u32;
+                    bg_g += g as u32;
+                    bg_b += b as u32;
+                    bg_n += 1;
+                }
+            }
+            let ch = sextant_char(mask);
+            if color {
+                let (fr, fg, fb) = if fg_n > 0 {
+                    ((fg_r / fg_n) as u8, (fg_g / fg_n) as u8, (fg_b / fg_n) as u8)
+                } else {
+                    (
+                        (r_sum.max(1) / count.max(1)) as u8,
+                        (g_sum.max(1) / count.max(1)) as u8,
+                        (b_sum.max(1) / count.max(1)) as u8,
+                    )
+                };
+                let (br, bg, bb) = if bg_n > 0 {
+                    ((bg_r / bg_n) as u8, (bg_g / bg_n) as u8, (bg_b / bg_n) as u8)
+                } else {
+                    (0, 0, 0)
+                };
+                push_fg_bg(out, fr, fg, fb, br, bg, bb);
+            }
+            push_utf8(out, ch);
+        }
+        if color {
+            out.extend_from_slice(b"\x1b[0m\x1b[K\r\n");
+        } else {
+            out.extend_from_slice(b"\x1b[K\r\n");
+        }
+    }
+    if color {
+        out.extend_from_slice(b"\x1b[0m");
+    }
+}
+
+#[allow(dead_code)]
+pub fn render_sextant(frame: &Frame, color: bool) -> String {
+    let mut out = Vec::with_capacity(frame.width as usize * frame.height as usize * 10);
+    render_sextant_into(frame, color, &mut out);
+    String::from_utf8(out).expect("sextant output should be valid UTF-8")
+}
+
+const STIPPLE_RAMP: &[u8] = b" .,:;i1tfLCG08@";
+
+pub fn render_stipple_into(frame: &Frame, color: bool, out: &mut Vec<u8>) {
+    out.clear();
+    out.reserve((frame.width as usize + 16) * (frame.height as usize));
+    let max_idx = (STIPPLE_RAMP.len() - 1) as f32;
+    for y in 0..frame.height {
+        for x in 0..frame.width {
+            let (r, g, b) = frame.get_pixel(x, y);
+            let lum = luma(r, g, b);
+            let idx = ((lum as f32 / 255.0) * max_idx).round() as usize;
+            let ch = STIPPLE_RAMP[idx.min(STIPPLE_RAMP.len() - 1)] as char;
+            if color {
+                push_fg(out, r, g, b);
+            }
+            push_utf8(out, ch);
+        }
+        if color {
+            out.extend_from_slice(b"\x1b[0m\x1b[K\r\n");
+        } else {
+            out.extend_from_slice(b"\x1b[K\r\n");
+        }
+    }
+    if color {
+        out.extend_from_slice(b"\x1b[0m");
+    }
+}
+
+#[allow(dead_code)]
+pub fn render_stipple(frame: &Frame, color: bool) -> String {
+    let mut out = Vec::with_capacity(frame.width as usize * frame.height as usize * 12);
+    render_stipple_into(frame, color, &mut out);
+    String::from_utf8(out).expect("stipple output should be valid UTF-8")
+}
+
+pub fn render_neon_into(frame: &Frame, _color: bool, sensitivity: f32, out: &mut Vec<u8>) {
+    out.clear();
+    out.reserve((frame.width as usize + 24) * (frame.height as usize));
+    let threshold = (sensitivity.clamp(0.0, 2.0) * 255.0) as i16;
+    for y in 0..frame.height {
+        for x in 0..frame.width {
+            let (r, g, b) = frame.get_pixel(x, y);
+            let lum = luma(r, g, b) as i16;
+            let xi = x as i32;
+            let yi = y as i32;
+            let left = if x > 0 { luma_at(frame, xi - 1, yi) as i16 } else { lum };
+            let right = if x + 1 < frame.width { luma_at(frame, xi + 1, yi) as i16 } else { lum };
+            let up = if y > 0 { luma_at(frame, xi, yi - 1) as i16 } else { lum };
+            let down = if y + 1 < frame.height { luma_at(frame, xi, yi + 1) as i16 } else { lum };
+            let gx = right - left;
+            let gy = down - up;
+            let mag = (gx.abs() + gy.abs()).min(255) as u8;
+            let (ch, nr, ng, nb) = if mag < (threshold as u8).max(20) {
+                (' ', 0u8, 0u8, 0u8)
+            } else if gx.abs() > gy.abs() * 2 {
+                ('-', 0, 255, 255)
+            } else if gy.abs() > gx.abs() * 2 {
+                ('|', 255, 0, 255)
+            } else if (gx >= 0) == (gy >= 0) {
+                ('\\', 0, 255, 128)
+            } else {
+                ('/', 255, 128, 0)
+            };
+            // Neon look: always colored when edge is present.
+            if ch != ' ' {
+                push_fg(out, nr, ng, nb);
+            }
+            push_utf8(out, ch);
+            if ch != ' ' {
+                out.extend_from_slice(b"\x1b[0m");
+            }
+        }
+        out.extend_from_slice(b"\x1b[K\r\n");
+    }
+    out.extend_from_slice(b"\x1b[0m");
+}
+
+#[allow(dead_code)]
+pub fn render_neon(frame: &Frame, color: bool, sensitivity: f32) -> String {
+    let mut out = Vec::with_capacity(frame.width as usize * frame.height as usize * 16);
+    render_neon_into(frame, color, sensitivity, &mut out);
+    String::from_utf8(out).expect("neon output should be valid UTF-8")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -669,5 +872,40 @@ mod tests {
         let first = out.split("\x1b[K").next().unwrap();
         assert_eq!(first.chars().count(), 1);
         assert_eq!(first, "█");
+    }
+
+    #[test]
+    fn sextant_renders_full_block() {
+        let frame = Frame::new(2, 3, vec![255; 2 * 3 * 3]);
+        let out = render_sextant(&frame, false);
+        let first = out.split("\x1b[K").next().unwrap();
+        assert_eq!(first.chars().count(), 1);
+        // full 2x3 mask = all bits set => U+1FB3F in sextant block set; use char check by mask result
+        assert_eq!(first.chars().next().unwrap(), sextant_char(0b11_1111));
+    }
+
+    #[test]
+    fn sextant_renders_empty_as_space() {
+        let frame = Frame::new(2, 3, vec![0; 2 * 3 * 3]);
+        let out = render_sextant(&frame, false);
+        let first = out.split("\x1b[K").next().unwrap();
+        assert_eq!(first, " ");
+    }
+
+    #[test]
+    fn stipple_renders_expected_dimensions() {
+        let frame = Frame::new(4, 2, vec![128; 4 * 2 * 3]);
+        let out = render_stipple(&frame, false);
+        let lines: Vec<&str> = out.split("\x1b[K\r\n").filter(|l| !l.is_empty()).collect();
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].chars().count(), 4);
+    }
+
+    #[test]
+    fn neon_renders_blank_for_uniform_frame() {
+        let frame = Frame::new(4, 2, vec![80; 4 * 2 * 3]);
+        let out = render_neon(&frame, false, 1.0);
+        let first = out.split("\x1b[K").next().unwrap();
+        assert!(first.chars().all(|c| c == ' '));
     }
 }
